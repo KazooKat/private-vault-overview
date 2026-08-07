@@ -94,10 +94,10 @@ class TileLayoutTest {
     }
 
     /**
-     * Content height bounds the scroll, so it must measure the whole content regardless of how
-     * far the player has already scrolled -- otherwise scrolling down shrinks its own limit.
+     * Content height bounds the scroll, so every tile has to fit inside it -- a tile past the
+     * end is one the player can never scroll far enough to reach.
      */
-    @Test void contentHeightCoversEveryTileAndIgnoresScroll() {
+    @Test void contentHeightCoversEveryTile() {
         var ids = List.of(1, 2, 3, 4, 5);
         int h = TileLayout.contentHeight(List.of(9), ids, 400);
 
@@ -105,9 +105,6 @@ class TileLayoutTest {
             assertTrue(p.rect().y() + p.rect().h() <= h,
                     "tile " + p.entryId() + " extends past the measured content height");
         }
-
-        // measured unscrolled or scrolled, the content is the same size
-        assertEquals(h, TileLayout.contentHeight(List.of(9), ids, 400));
     }
 
     /** More vaults is more to scroll through; a height that ignored them would strand tiles. */

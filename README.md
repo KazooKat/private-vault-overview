@@ -71,12 +71,20 @@ Profiles live under your game directory, one file per destination:
 config/private-vault-overview/<destination>.json
 ```
 
-`<destination>` is `sp_<world name>` in singleplayer and the server address in multiplayer, with
-anything outside `[A-Za-z0-9._-]` replaced by `_` — so a singleplayer world called `New World`
-becomes `sp_New_World.json`. Vaults configured on one server therefore never show up on another.
+`<destination>` is `sp_<save folder>` in singleplayer and the server address in multiplayer, with
+anything outside `[A-Za-z0-9._-]` replaced by `_` — so a singleplayer world in the folder
+`New World` becomes `sp_New_World.json`. It is the folder, not the name you see in the world list,
+precisely because two worlds can share a name but never a folder: a second `New World` lives in
+`New World (1)` and gets `sp_New_World__1_.json`. Vaults configured on one server therefore never
+show up on another.
 
-Writes go to a temporary file and are moved into place, and a profile that cannot be parsed is moved
-aside as `.bak` rather than overwritten.
+Writes go to a temporary file and are moved into place. A profile that cannot be parsed is moved
+aside as `.bak` when possible; if that backup cannot be made, the mod refuses to save over the file
+at all for the rest of the session and says so, since a file it could not parse may still be one
+missing brace away from everything you had.
+
+Each profile carries a `formatVersion`; this release writes version 1, and a file without the field
+is read as version 1.
 
 ## Building
 
@@ -89,7 +97,7 @@ The mod jar is written to `build/libs/private-vault-overview-1.0.0.jar`. Java 25
 ## Testing
 
 ```
-gradlew test                # 60 unit tests, no game required
+gradlew test                # 62 unit tests, no game required
 gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
@@ -126,6 +134,11 @@ jar. Nothing about them ships.
   and the tile keeps its previous contents.
 - **Deep containers are drawn truncated.** A tile's mini grid is six rows; anything taller is stored
   in full but only the first six rows are drawn.
+- **Stored contents are not portable across Minecraft versions.** Captured stacks are written in the
+  item format of the version that captured them, so a profile carried to a game version that no
+  longer understands them decodes those slots as "Unknown item" barriers. It is cosmetic and it
+  heals itself: the next time you open that vault, the capture is rewritten in the current format.
+  Names, commands, icons and bookmarks are plain strings and are unaffected either way.
 
 ## License
 
