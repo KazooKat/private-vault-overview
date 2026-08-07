@@ -1,0 +1,464 @@
+package com.pvo.client.gui;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.pvo.client.PvoClient;
+import com.pvo.client.data.CommandMatcher;
+import com.pvo.client.data.ProfileManager;
+import com.pvo.client.data.VaultEntry;
+import com.pvo.client.data.VaultProfile;
+
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+import org.joml.Matrix3x2fStack;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The vault gallery: every configured vault as a tile showing what was last seen inside it.
+ * Clicking a tile sends that vault's command; the pencil opens its editor; the "+" tile makes
+ * a new one.
+ *
+ * <p>All geometry lives in {@link TileLayout}, in content space. This class adds
+ * {@link #TITLE_BAR_H} to reach screen space and does so through {@link #onScreen} alone, so
+ * what is drawn and what is clickable cannot drift apart.
+ */
+public class GalleryScreen extends Screen {
+	/** Fixed strip across the top holding the title; the scrollable viewport starts below it. */
+	private static final int TITLE_BAR_H = 20;
+
+	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
+	private static final float ITEM_SCALE = 0.75f;
+
+	/** Clickable pencil in the tile's top-right corner, shown on hover. */
+	private static final int EDIT_ZONE = 12;
+
+	/** One wheel notch. Roughly a fifth of a tile, so a flick moves about half a row. */
+	private static final int SCROLL_STEP = 20;
+
+	private static final String WATERMARK = "NO DATA";
+
+	// ARGB, always 0xFF-prefixed: a bare RGB renders fully transparent.
+	private static final int COL_TITLE_BAR = 0xFF1A1A1A;
+	private static final int COL_TITLE_TEXT = 0xFFFFFFFF;
+	private static final int COL_SECTION = 0xFFA0A0A0;
+	private static final int COL_TILE_BG = 0xFF2B2B2B;
+	private static final int COL_TILE_BG_HOVER = 0xFF3D3D3D;
+	private static final int COL_TILE_BORDER = 0xFF6B6B6B;
+	private static final int COL_TILE_BORDER_HOVER = 0xFFFFFFFF;
+	private static final int COL_NAME = 0xFFE0E0E0;
+	private static final int COL_STAR = 0xFFFFD700;
+	private static final int COL_PENCIL = 0xFFCCCCCC;
+	private static final int COL_SLOT = 0xFF212121;
+	private static final int COL_UNSEEN_CELL = 0xFF383838;
+	private static final int COL_WATERMARK = 0xFF888888;
+	private static final int COL_PLUS = 0xFF9A9A9A;
+
+	/**
+	 * Resolved icons, keyed by the icon's item id rather than by entry. Keying on the string
+	 * means editing a vault's icon resolves the new one instead of serving the old entry's
+	 * cached stack, and two vaults sharing an icon share one stack.
+	 */
+	private final Map<String, ItemStack> iconCache = new HashMap<>();
+
+	private int scrollY;
+
+	public GalleryScreen() {
+		super(Component.literal("Vaults"));
+	}
+
+	// ---------------------------------------------------------------- layout
+
+	/** Bookmarked ids in numeric order; the rest keep the profile's own order. */
+	private List<Integer> favoriteIds() {
+		List<Integer> ids = new ArrayList<>();
+
+		for (VaultEntry e : ProfileManager.current().entries) {
+			if (e.bookmarked) {
+				ids.add(e.id);
+			}
+		}
+
+		Collections.sort(ids);
+		return ids;
+	}
+
+	private List<Integer> normalIds() {
+		List<Integer> ids = new ArrayList<>();
+
+		for (VaultEntry e : ProfileManager.current().entries) {
+			if (!e.bookmarked) {
+				ids.add(e.id);
+			}
+		}
+
+		return ids;
+	}
+
+	/** Height of the scrollable area below the title bar. */
+	private int viewportHeight() {
+		return Math.max(0, height - TITLE_BAR_H);
+	}
+
+	/**
+	 * Pulls {@link #scrollY} back into range. Run before every layout, not just on scroll: the
+	 * content shrinks when a vault is deleted and the viewport grows when the window is resized,
+	 * and either can leave a previously valid scroll position past the end.
+	 */
+	private void clampScroll(List<Integer> favorites, List<Integer> normals) {
+		int max = Math.max(0, TileLayout.contentHeight(favorites, normals, width) - viewportHeight());
+		scrollY = Math.clamp(scrollY, 0, max);
+	}
+
+	/** Content space to screen space. The single place the title bar offset is applied. */
+	private static TileLayout.Rect onScreen(TileLayout.Rect r) {
+		return new TileLayout.Rect(r.x(), r.y() + TITLE_BAR_H, r.w(), r.h());
+	}
+
+	/** The pencil's hit box within an already-on-screen tile rect. */
+	private static TileLayout.Rect editZone(TileLayout.Rect tile) {
+		return new TileLayout.Rect(tile.x() + tile.w() - EDIT_ZONE - 2, tile.y() + 2, EDIT_ZONE, EDIT_ZONE);
+	}
+
+	// ---------------------------------------------------------------- rendering
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
+		super.extractRenderState(g, mouseX, mouseY, a);
+
+		VaultProfile profile = ProfileManager.current();
+		List<Integer> favorites = favoriteIds();
+		List<Integer> normals = normalIds();
+
+		clampScroll(favorites, normals);
+
+		g.fill(0, 0, width, TITLE_BAR_H, COL_TITLE_BAR);
+		g.text(font, getTitle(), TileLayout.GAP, 6, COL_TITLE_TEXT);
+
+		// The stack under the cursor, if any. Resolved inside the scissor but shown after it,
+		// so the tooltip is not clipped to the viewport it was found in.
+		ItemStack hoveredStack = ItemStack.EMPTY;
+
+		g.enableScissor(0, TITLE_BAR_H, width, height);
+
+		try {
+			for (TileLayout.Section s : TileLayout.sections(favorites, normals, width, scrollY)) {
+				g.text(font, s.label(), s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
+			}
+
+			for (TileLayout.Placed p : TileLayout.layout(favorites, normals, width, scrollY)) {
+				TileLayout.Rect r = onScreen(p.rect());
+
+				// Scrolled out of sight: skip before decoding anything for it.
+				if (r.y() + r.h() < TITLE_BAR_H || r.y() > height) {
+					continue;
+				}
+
+				boolean hovered = mouseY >= TITLE_BAR_H && r.contains(mouseX, mouseY);
+
+				if (p.entryId() == TileLayout.PLUS_ID) {
+					drawPlusTile(g, r, hovered);
+					continue;
+				}
+
+				VaultEntry entry = profile.byId(p.entryId());
+
+				if (entry == null) {
+					continue;
+				}
+
+				ItemStack cellStack = drawVaultTile(g, r, entry, hovered, mouseX, mouseY);
+
+				if (!cellStack.isEmpty()) {
+					hoveredStack = cellStack;
+				}
+			}
+		} finally {
+			// Balanced even if a tile throws: an unbalanced scissor breaks every later screen.
+			g.disableScissor();
+		}
+
+		if (!hoveredStack.isEmpty()) {
+			g.setTooltipForNextFrame(font, hoveredStack, mouseX, mouseY);
+		}
+	}
+
+	/**
+	 * Draws one vault tile.
+	 *
+	 * @return the stack under the cursor, or {@link ItemStack#EMPTY} if the cursor is elsewhere
+	 */
+	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry, boolean hovered,
+			int mouseX, int mouseY) {
+		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), hovered ? COL_TILE_BG_HOVER : COL_TILE_BG);
+		g.outline(r.x(), r.y(), r.w(), r.h(), hovered ? COL_TILE_BORDER_HOVER : COL_TILE_BORDER);
+
+		g.item(iconFor(entry), r.x() + 8, r.y() + 2);
+
+		// Truncated to stop short of the star and pencil, both of which sit further right.
+		String name = entry.displayName == null ? "" : entry.displayName;
+		g.text(font, font.plainSubstrByWidth(name, nameWidth()), r.x() + 28, r.y() + 6, COL_NAME);
+
+		if (entry.bookmarked) {
+			g.text(font, "★", r.x() + r.w() - 30, r.y() + 6, COL_STAR);
+		}
+
+		ItemStack hoveredStack = isUnseen(entry)
+				? drawUnseenGrid(g, r)
+				: drawContentsGrid(g, r, entry, hovered, mouseX, mouseY);
+
+		if (hovered) {
+			TileLayout.Rect zone = editZone(r);
+			g.text(font, "✎", zone.x() + 3, zone.y() + 2, COL_PENCIL);
+		}
+
+		return hoveredStack;
+	}
+
+	/** {@code rows == 0 && contents == null} is the never-seen marker on {@link VaultEntry}. */
+	private static boolean isUnseen(VaultEntry entry) {
+		return entry.rows == 0 && entry.contents == null;
+	}
+
+	/**
+	 * The mini grid of a vault that has been seen. Returns the stack under the cursor, or empty
+	 * when {@code tileHovered} is false -- a cell can only be under the cursor if its tile is,
+	 * which also keeps a cell scrolled up behind the title bar from raising a tooltip for
+	 * something the player cannot see.
+	 */
+	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry,
+			boolean tileHovered, int mouseX, int mouseY) {
+		// Decoding is cached but the wrapper is not, so this runs once per tile per frame.
+		List<ItemStack> contents = ProfileManager.decodedContents(entry);
+
+		int rows = Math.clamp(entry.rows, 0, TileLayout.GRID_ROWS);
+		int gridX = r.x() + TileLayout.GRID_X;
+		int gridY = r.y() + TileLayout.GRID_Y;
+
+		ItemStack hoveredStack = ItemStack.EMPTY;
+		Matrix3x2fStack pose = g.pose();
+
+		// Laid out by rows, but stopped at the stored length: a 5-slot hopper is one row with
+		// five entries, so rows * 9 would read past the end of what was captured.
+		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
+
+		for (int i = 0; i < rows * TileLayout.GRID_COLS; i++) {
+			int cx = gridX + (i % TileLayout.GRID_COLS) * TileLayout.CELL;
+			int cy = gridY + (i / TileLayout.GRID_COLS) * TileLayout.CELL;
+
+			g.fill(cx, cy, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_SLOT);
+
+			if (i >= slots) {
+				continue;
+			}
+
+			ItemStack stack = contents.get(i);
+
+			if (stack.isEmpty()) {
+				continue;
+			}
+
+			// Translate first, then scale: the item's x/y are transformed by the pose, so
+			// passing screen coordinates under a 0.75 scale would land it at 0.75x those.
+			pose.pushMatrix();
+			pose.translate(cx, cy);
+			pose.scale(ITEM_SCALE, ITEM_SCALE);
+			// No itemDecorations: a stack count is illegible at 12px. The hover tooltip carries it.
+			g.item(stack, 0, 0);
+			pose.popMatrix();
+
+			if (tileHovered && new TileLayout.Rect(cx, cy, TileLayout.CELL, TileLayout.CELL).contains(mouseX, mouseY)) {
+				hoveredStack = stack;
+			}
+		}
+
+		return hoveredStack;
+	}
+
+	/** Empty cells and a diagonal watermark for a vault nobody has opened yet. */
+	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Rect r) {
+		int gridX = r.x() + TileLayout.GRID_X;
+		int gridY = r.y() + TileLayout.GRID_Y;
+
+		for (int i = 0; i < TileLayout.GRID_ROWS * TileLayout.GRID_COLS; i++) {
+			int cx = gridX + (i % TileLayout.GRID_COLS) * TileLayout.CELL;
+			int cy = gridY + (i / TileLayout.GRID_COLS) * TileLayout.CELL;
+			g.fill(cx + 1, cy + 1, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_UNSEEN_CELL);
+		}
+
+		Matrix3x2fStack pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(r.x() + r.w() / 2f, gridY + TileLayout.GRID_ROWS * TileLayout.CELL / 2f);
+		// Radians. The degree-taking PoseStack idioms are gone in 26.2.
+		pose.rotate((float) Math.toRadians(-20));
+		g.text(font, WATERMARK, -font.width(WATERMARK) / 2, -4, COL_WATERMARK);
+		pose.popMatrix();
+
+		return ItemStack.EMPTY;
+	}
+
+	/** The "add a vault" tile: corner ticks and an oversized plus. */
+	private void drawPlusTile(GuiGraphicsExtractor g, TileLayout.Rect r, boolean hovered) {
+		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), hovered ? COL_TILE_BG_HOVER : COL_TILE_BG);
+
+		int border = hovered ? COL_TILE_BORDER_HOVER : COL_PLUS;
+		int tick = 14;
+
+		// Corner ticks rather than a solid outline, so it reads as a placeholder, not a vault.
+		g.fill(r.x(), r.y(), r.x() + tick, r.y() + 1, border);
+		g.fill(r.x(), r.y(), r.x() + 1, r.y() + tick, border);
+		g.fill(r.x() + r.w() - tick, r.y(), r.x() + r.w(), r.y() + 1, border);
+		g.fill(r.x() + r.w() - 1, r.y(), r.x() + r.w(), r.y() + tick, border);
+		g.fill(r.x(), r.y() + r.h() - 1, r.x() + tick, r.y() + r.h(), border);
+		g.fill(r.x(), r.y() + r.h() - tick, r.x() + 1, r.y() + r.h(), border);
+		g.fill(r.x() + r.w() - tick, r.y() + r.h() - 1, r.x() + r.w(), r.y() + r.h(), border);
+		g.fill(r.x() + r.w() - 1, r.y() + r.h() - tick, r.x() + r.w(), r.y() + r.h(), border);
+
+		Matrix3x2fStack pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(r.x() + r.w() / 2f, r.y() + r.h() / 2f);
+		pose.scale(2.0f, 2.0f);
+		// Offsets are pre-scale, so halving them here centres the doubled glyph on the origin.
+		g.text(font, "+", -font.width("+") / 2, -font.lineHeight / 2, border);
+		pose.popMatrix();
+	}
+
+	/** Width the display name may occupy before it would run into the star or the pencil. */
+	private static int nameWidth() {
+		// Name starts 28 in; the star sits 30 from the right edge. The brief's TILE_W - 56 would
+		// overlap it by two pixels.
+		return TileLayout.TILE_W - 58;
+	}
+
+	/**
+	 * The icon stack for an entry, resolved once per distinct item id.
+	 *
+	 * <p>{@code BuiltInRegistries.ITEM} is a {@code DefaultedRegistry}, so its
+	 * {@code getValue(Identifier)} answers an unknown id with {@code minecraft:air} rather than
+	 * {@code null} -- a null check would never fire, and the tile would silently draw nothing.
+	 * {@code containsKey} is the honest question, and it is not overridden by the defaulting
+	 * subclass.
+	 */
+	private ItemStack iconFor(VaultEntry entry) {
+		String id = entry.iconItemId == null ? "" : entry.iconItemId;
+		return iconCache.computeIfAbsent(id, key -> {
+			Identifier parsed = Identifier.tryParse(key);
+
+			if (parsed == null || !BuiltInRegistries.ITEM.containsKey(parsed)) {
+				return new ItemStack(Items.CHEST);
+			}
+
+			Item item = BuiltInRegistries.ITEM.getValue(parsed);
+			return new ItemStack(item);
+		});
+	}
+
+	// ---------------------------------------------------------------- input
+
+	@Override
+	public boolean mouseScrolled(double x, double y, double scrollXAmount, double scrollYAmount) {
+		int max = Math.max(0, TileLayout.contentHeight(favoriteIds(), normalIds(), width) - viewportHeight());
+		scrollY = Math.clamp(scrollY - (int) (scrollYAmount * SCROLL_STEP), 0, max);
+		return true;
+	}
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		double mx = event.x();
+		double my = event.y();
+
+		// Left button only, and never through the title bar the viewport is scissored beneath.
+		if (event.button() != 0 || my < TITLE_BAR_H) {
+			return super.mouseClicked(event, doubleClick);
+		}
+
+		for (TileLayout.Placed p : TileLayout.layout(favoriteIds(), normalIds(), width, scrollY)) {
+			TileLayout.Rect r = onScreen(p.rect());
+
+			if (!r.contains(mx, my)) {
+				continue;
+			}
+
+			if (p.entryId() == TileLayout.PLUS_ID) {
+				VaultEntry created = ProfileManager.current().createNext();
+				ProfileManager.saveCurrent();
+				minecraft.gui.setScreen(new EditVaultScreen(created.id));
+				return true;
+			}
+
+			VaultEntry entry = ProfileManager.current().byId(p.entryId());
+
+			if (entry == null) {
+				// Laid out from the same profile a moment ago, so this means it vanished
+				// underneath us. Swallow the click rather than acting on the wrong vault.
+				return true;
+			}
+
+			if (editZone(r).contains(mx, my)) {
+				minecraft.gui.setScreen(new EditVaultScreen(entry.id));
+				return true;
+			}
+
+			runVault(entry);
+			return true;
+		}
+
+		return super.mouseClicked(event, doubleClick);
+	}
+
+	/** Closes the gallery and sends the vault's command, so the container opens over the world. */
+	private void runVault(VaultEntry entry) {
+		String command = CommandMatcher.normalize(entry.command);
+
+		onClose();
+
+		// A blank command would reach Brigadier as an empty parse and just error at the player.
+		if (command.isEmpty()) {
+			return;
+		}
+
+		ClientPacketListener connection = minecraft.getConnection();
+
+		if (connection != null) {
+			// normalize() has already stripped any slash the player typed; sendCommand must
+			// not receive one.
+			connection.sendCommand(command);
+		}
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		if (PvoClient.KEY_OPEN != null) {
+			InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(PvoClient.KEY_OPEN);
+
+			// Compared as whole keys, not raw values: a key bound to a mouse button or a
+			// scancode carries a number that could collide with an unrelated keysym.
+			if (bound != null && !InputConstants.UNKNOWN.equals(bound) && bound.equals(InputConstants.getKey(event))) {
+				onClose();
+				return true;
+			}
+		}
+
+		return super.keyPressed(event);
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+}

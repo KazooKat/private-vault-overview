@@ -5,6 +5,7 @@ import com.pvo.PrivateVaultOverview;
 import com.pvo.client.capture.CaptureController;
 import com.pvo.client.capture.CaptureGlue;
 import com.pvo.client.data.ProfileManager;
+import com.pvo.client.gui.GalleryScreen;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -12,7 +13,6 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 
 import net.minecraft.client.KeyMapping;
-import net.minecraft.network.chat.Component;
 
 import org.lwjgl.glfw.GLFW;
 
@@ -47,10 +47,10 @@ public class PvoClient implements ClientModInitializer {
 			// Drained in a loop, as vanilla does: a press queued while the gate below was shut
 			// must be discarded rather than firing the next time it opens.
 			while (KEY_OPEN.consumeClick()) {
+				// Only from in-world with nothing else open: the gallery reads the profile for
+				// wherever the player is, and GalleryScreen itself handles closing on this key.
 				if (client.player != null && client.gui.screen() == null) {
-					// Wiring probe, replaced by the gallery screen in a later task.
-					client.player.sendOverlayMessage(Component.literal(
-							"PVO: " + ProfileManager.current().entries.size() + " vaults"));
+					client.gui.setScreen(new GalleryScreen());
 				}
 			}
 		});
