@@ -89,7 +89,9 @@
 - Gallery gear: "⚙" text button in the title bar right edge (follow the existing title-bar draw; use `Button.builder` widget, NOT hand hit-testing, since it sits outside the scissored viewport). If ⚙ risks tofu, label it "Settings" — implementer checks a screenshot in Task 7, default to the word if unsure (house precedent: Task 8 chose words over glyphs).
 - EditVaultScreen color: EditBox "Color (hex, blank = none)" seeded from `colorArgb == 0 ? "" : String.format("#%06X", colorArgb & 0xFFFFFF)`; responder parses `#RRGGBB`/`RRGGBB` → `colorArgb = 0xFF000000 | rgb` (invalid/blank → 0, never crash); a 12×12 live swatch drawn next to it in `extractRenderState`.
 
-- [ ] **Step 1: Implement all three. Step 2: Full suite + build + runClient boot. Step 3: Commit** `feat: settings screen and vault color picker`
+- Duplicate-command guard (Task 2 review carry — auto-add made this reachable): typing `/pv 2` auto-adds a tile commanding `pv 2` (id 1); clicking "+" then creates id 2 whose derived command is ALSO `pv 2` — two tiles, second one permanently dead (first match wins). Fix in `VaultProfile.createNext()`: the command/name number must be the smallest positive integer k such that no existing entry's normalized command equals `normalize(base + " " + k)` (id stays `nextId()`, decoupled). Name becomes "Vault k". Unit tests: fresh profile → "pv 1"; after auto-add of "pv 2", createNext yields command "pv 1" then next "pv 3" (skips 2); collision check uses normalize (case/slash-insensitive).
+
+- [ ] **Step 1: Failing tests for the createNext guard + autoAdd field round-trip. Step 2: RED → implement → green. Step 3: Implement the three screens/fields. Step 4: Full suite + build + runClient boot. Step 5: Commit** `feat: settings screen and vault color picker`
 
 ---
 
