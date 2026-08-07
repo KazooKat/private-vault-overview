@@ -1,0 +1,180 @@
+package com.pvo.client.gui;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Where the gallery's vault tiles go. Pure geometry: no Minecraft types, so the arithmetic that
+ * decides what the player can click is unit testable on a bare JVM -- the same split the data
+ * package draws between {@code VaultEntry} and {@code ProfileManager}.
+ *
+ * <p>Coordinates are <em>content space</em>: y grows downward from the top of the scrollable
+ * content, already shifted by {@code scrollY}. The caller adds the viewport's own screen offset,
+ * so this class never needs to know where the title bar ends.
+ */
+public final class TileLayout {
+	public static final int TILE_W = 124;
+
+	/** Header 18 + a 6-row mini grid at {@link #CELL}px (72) + 6 padding. */
+	public static final int TILE_H = 96;
+
+	/** Between tiles, and the margin before the first column. */
+	public static final int GAP = 8;
+
+	/** One mini inventory slot. Pitch and size both -- the cells butt up against each other. */
+	public static final int CELL = 12;
+
+	/** Top-left of the mini item grid, relative to the tile's own origin. */
+	public static final int GRID_X = 8;
+	public static final int GRID_Y = 20;
+
+	/** Columns in the mini grid -- one container row. */
+	public static final int GRID_COLS = 9;
+
+	/**
+	 * Rows the mini grid has room to draw. A double chest is exactly this tall; anything deeper
+	 * is drawn truncated rather than allowed to spill past the tile's bottom edge.
+	 */
+	public static final int GRID_ROWS = 6;
+
+	/** Height of the "★ Bookmarked" / "Vaults" row that introduces a section. */
+	public static final int SECTION_LABEL_H = 18;
+
+	/** The entry id carried by the "add a vault" tile, which stands for no entry at all. */
+	public static final int PLUS_ID = -1;
+
+	public static final String FAVORITES_LABEL = "★ Bookmarked";
+	public static final String NORMALS_LABEL = "Vaults";
+
+	private TileLayout() {
+	}
+
+	/** A rectangle in content space. */
+	public record Rect(int x, int y, int w, int h) {
+		/**
+		 * Half-open on both axes, so tiles laid out edge to edge could never both claim one
+		 * pixel. The gallery's tiles are gapped and cannot overlap anyway, but its 12px mini
+		 * cells do touch, and they hit-test through here too.
+		 */
+		public boolean contains(double mx, double my) {
+			return mx >= x && mx < x + w && my >= y && my < y + h;
+		}
+	}
+
+	/** One tile's placement. {@code entryId == } {@link #PLUS_ID} is the "add a vault" tile. */
+	public record Placed(int entryId, Rect rect) {
+	}
+
+	/** A section heading and where to draw it. */
+	public record Section(String label, int x, int y) {
+	}
+
+	/**
+	 * How many tile columns fit across {@code viewW}.
+	 *
+	 * <p>Never less than one: a viewport too narrow for a single tile still has to place them
+	 * somewhere, and returning zero here would divide by zero in the row arithmetic below.
+	 */
+	public static int columns(int viewW) {
+		return Math.max(1, (viewW - GAP) / (TILE_W + GAP));
+	}
+
+	/**
+	 * Every tile, in draw and hit-test order: bookmarked vaults first, then the rest, then the
+	 * "+" tile last.
+	 *
+	 * @param favoriteIds bookmarked entry ids, in the order they should appear
+	 * @param normalIds   the remaining entry ids, in the order they should appear
+	 * @param viewW       width of the scrollable viewport
+	 * @param scrollY     how far the content is scrolled down; subtracted from every y
+	 */
+	public static List<Placed> layout(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY) {
+		List<Placed> tiles = new ArrayList<>();
+		walk(favoriteIds, normalIds, viewW, scrollY, tiles, null);
+		return tiles;
+	}
+
+	/** The section headings for the same layout, positioned to match {@link #layout}. */
+	public static List<Section> sections(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY) {
+		List<Section> sections = new ArrayList<>();
+		walk(favoriteIds, normalIds, viewW, scrollY, null, sections);
+		return sections;
+	}
+
+	/**
+	 * Total height of the content, used to clamp scrolling. Measured unscrolled, since how far
+	 * the player has scrolled cannot change how much there is to scroll through.
+	 */
+	public static int contentHeight(List<Integer> favoriteIds, List<Integer> normalIds, int viewW) {
+		return walk(favoriteIds, normalIds, viewW, 0, null, null);
+	}
+
+	/**
+	 * The single pass that defines the layout. {@link #layout}, {@link #sections} and
+	 * {@link #contentHeight} all run it and keep different parts of the answer, so the three can
+	 * never disagree about where a tile is -- a tile drawn somewhere its hit test does not cover
+	 * is the exact bug this shape rules out.
+	 *
+	 * @return the content height
+	 */
+	private static int walk(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY,
+			List<Placed> tilesOut, List<Section> sectionsOut) {
+		int cols = columns(viewW);
+		int y = 0;
+
+		if (favoriteIds != null && !favoriteIds.isEmpty()) {
+			if (sectionsOut != null) {
+				sectionsOut.add(new Section(FAVORITES_LABEL, GAP, y - scrollY));
+			}
+
+			y += SECTION_LABEL_H;
+			y = placeRow(favoriteIds, null, cols, y, scrollY, tilesOut);
+		}
+
+		// The normal section always has content, because the "+" tile lives at the end of it.
+		if (sectionsOut != null) {
+			sectionsOut.add(new Section(NORMALS_LABEL, GAP, y - scrollY));
+		}
+
+		y += SECTION_LABEL_H;
+		y = placeRow(normalIds, PLUS_ID, cols, y, scrollY, tilesOut);
+
+		// A trailing gap so the last row does not sit flush against the bottom edge.
+		return y + GAP;
+	}
+
+	/**
+	 * Places {@code ids} -- and {@code trailingId} after them, when non-null -- as a wrapped grid
+	 * starting at content y {@code top}, and returns the y just past the last row.
+	 */
+	private static int placeRow(List<Integer> ids, Integer trailingId, int cols, int top, int scrollY,
+			List<Placed> tilesOut) {
+		List<Integer> all = new ArrayList<>();
+
+		if (ids != null) {
+			all.addAll(ids);
+		}
+
+		if (trailingId != null) {
+			all.add(trailingId);
+		}
+
+		for (int i = 0; i < all.size(); i++) {
+			int col = i % cols;
+			int row = i / cols;
+			int x = GAP + col * (TILE_W + GAP);
+			int tileY = top + row * (TILE_H + GAP);
+
+			if (tilesOut != null) {
+				tilesOut.add(new Placed(all.get(i), new Rect(x, tileY - scrollY, TILE_W, TILE_H)));
+			}
+		}
+
+		if (all.isEmpty()) {
+			return top;
+		}
+
+		int rows = (all.size() + cols - 1) / cols;
+		return top + rows * (TILE_H + GAP);
+	}
+}

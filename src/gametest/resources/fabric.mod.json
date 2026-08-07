@@ -1,0 +1,20 @@
+{
+	"schemaVersion": 1,
+	"id": "private-vault-overview-gametest",
+	"version": "1.0.0",
+	"name": "Private Vault Overview Test",
+	"description": "Client game tests for Private Vault Overview. Never shipped.",
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.pvo.gametest.PvoTestCommands"
+		],
+		"fabric-client-gametest": [
+			"com.pvo.gametest.VaultOverviewClientGameTest"
+		]
+	},
+	"depends": {
+		"private-vault-overview": "*"
+	}
+}
