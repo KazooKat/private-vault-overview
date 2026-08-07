@@ -3,8 +3,11 @@ package com.pvo.client.data;
 import com.google.gson.JsonArray;
 
 /**
- * One configured vault. Plain data, no Minecraft types: this package must stay
- * loadable on a bare JVM so it can be unit tested outside the game.
+ * One configured vault. Plain data, no Minecraft types.
+ *
+ * <p>Every class in this package except {@link ItemCodecs} and {@link ProfileManager} is free of
+ * Minecraft types, so the data model and its persistence stay loadable on a bare JVM and unit
+ * testable outside the game. Those two are the seam: they exist to talk to the running client.
  */
 public class VaultEntry {
 	public int id;

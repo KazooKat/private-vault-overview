@@ -1,0 +1,193 @@
+package com.pvo.client.capture;
+
+import com.pvo.PrivateVaultOverview;
+import com.pvo.client.data.CommandMatcher;
+import com.pvo.client.data.ItemCodecs;
+import com.pvo.client.data.ProfileManager;
+import com.pvo.client.data.VaultEntry;
+
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.world.Container;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+
+import org.slf4j.Logger;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalInt;
+
+/**
+ * Connects {@link CaptureController} to the game: watches outgoing commands, watches container
+ * screens open and close, and writes what a vault held into its profile entry.
+ *
+ * <p>The controller is a pure state machine; every Minecraft-shaped decision lives here.
+ */
+public final class CaptureGlue {
+	private static final Logger LOGGER = PrivateVaultOverview.LOGGER;
+
+	/**
+	 * How long a container has to have been open before an all-empty capture is believed.
+	 * One second at the normal tick rate -- see {@link #commit}.
+	 */
+	private static final int EMPTY_CAPTURE_MIN_TICKS = 20;
+
+	/** Slots per row in the layout the gallery reconstructs a captured container with. */
+	private static final int SLOTS_PER_ROW = 9;
+
+	/**
+	 * The capture in progress, or null when none is. Held here rather than in the screen
+	 * callbacks because a screen is re-initialised in place on a window resize, and the capture
+	 * has to survive that.
+	 */
+	private static Session session;
+
+	private CaptureGlue() {
+	}
+
+	/** One container screen claimed for one vault entry, and the best snapshot of it so far. */
+	private static final class Session {
+		private final Screen screen;
+		private final int entryId;
+
+		/** The most recent non-degenerate snapshot of the container's slots. */
+		private final List<ItemStack> latest = new ArrayList<>();
+
+		private int ticks;
+		private boolean sawItems;
+
+		private Session(Screen screen, int entryId) {
+			this.screen = screen;
+			this.entryId = entryId;
+		}
+	}
+
+	public static void register(CaptureController controller) {
+		// Arm on any outgoing command that matches a configured vault. This covers the player
+		// typing it and the mod sending it on their behalf alike -- both go through sendCommand.
+		ClientSendMessageEvents.COMMAND.register(command ->
+				CommandMatcher.match(command, ProfileManager.current()).ifPresent(controller::arm));
+
+		ClientTickEvents.END_CLIENT_TICK.register(client -> controller.tick());
+
+		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+			// Without this gate an armed capture would claim whatever screen opened next,
+			// including one that has no container behind it at all.
+			if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) {
+				return;
+			}
+
+			OptionalInt bound = controller.bind();
+			if (bound.isPresent()) {
+				session = new Session(screen, bound.getAsInt());
+			} else if (session == null || session.screen != screen) {
+				// Nothing was armed, and this is not a screen we already claimed.
+				return;
+			}
+			// Otherwise this is our own screen being initialised again -- a window resize
+			// rebuilds the widgets in place. Fabric discards the previous screen's event
+			// listeners on every init, so they have to be registered again, against the
+			// same session so the snapshot taken before the resize is not lost.
+
+			Session active = session;
+			AbstractContainerMenu menu = containerScreen.getMenu();
+
+			ScreenEvents.afterTick(screen).register(ticked -> snapshot(client, menu, active));
+			ScreenEvents.remove(screen).register(removed -> commit(controller, active));
+		});
+	}
+
+	/**
+	 * Records the container's current contents. Called every tick the screen is up because the
+	 * slots are still empty when it opens: the server sends the contents in a packet of their
+	 * own, which lands a tick or more after the one that opened the screen.
+	 */
+	private static void snapshot(Minecraft client, AbstractContainerMenu menu, Session session) {
+		if (client.player == null) {
+			return;
+		}
+
+		Container playerInventory = client.player.getInventory();
+		List<ItemStack> snap = new ArrayList<>();
+		boolean anyItem = false;
+
+		for (Slot slot : menu.slots) {
+			// Every container menu also exposes the player's own inventory; only the part
+			// belonging to the container is the vault.
+			if (slot.container == playerInventory) {
+				continue;
+			}
+
+			ItemStack stack = slot.getItem();
+			anyItem |= !stack.isEmpty();
+			snap.add(stack.copy());
+		}
+
+		if (snap.isEmpty()) {
+			return; // no container slots at all: nothing here belongs to a vault
+		}
+
+		session.ticks++;
+		session.sawItems |= anyItem;
+		session.latest.clear();
+		session.latest.addAll(snap);
+	}
+
+	/**
+	 * Attributes the snapshot to its vault entry and saves. Works from {@link Session#latest}
+	 * rather than the menu because the menu has already been torn down by the time a screen's
+	 * remove event fires.
+	 */
+	private static void commit(CaptureController controller, Session session) {
+		controller.release();
+		if (CaptureGlue.session == session) {
+			CaptureGlue.session = null;
+		}
+
+		if (session.latest.isEmpty()) {
+			return; // the contents never arrived
+		}
+
+		// An all-empty snapshot is ambiguous: it is either a vault the player emptied or a
+		// screen closed before its contents packet landed. Writing the second case over a good
+		// capture would wipe it, so an all-empty result is only believed once the screen has
+		// been open long enough that the packet must have arrived. The cost of being wrong the
+		// other way is merely that a just-emptied vault reads stale until it is opened again.
+		if (!session.sawItems && session.ticks < EMPTY_CAPTURE_MIN_TICKS) {
+			return;
+		}
+
+		VaultEntry entry = ProfileManager.current().byId(session.entryId);
+		if (entry == null) {
+			return; // deleted while the screen was open
+		}
+
+		if (!ItemCodecs.registriesAvailable()) {
+			LOGGER.warn("No level loaded on closing vault {}; its contents were not recorded", session.entryId);
+			return;
+		}
+
+		try {
+			entry.contents = ItemCodecs.encodeStacks(session.latest);
+		} catch (RuntimeException e) {
+			// Leaves the previous capture in place, which is worth more than a half-written one.
+			LOGGER.error("Could not encode the contents of vault {}", session.entryId, e);
+			return;
+		}
+
+		// Round up: a 5-slot hopper is one row, and the stored array's own length stays the
+		// authority on how many slots there actually are.
+		entry.rows = Math.max(1, (session.latest.size() + SLOTS_PER_ROW - 1) / SLOTS_PER_ROW);
+		entry.lastSeen = System.currentTimeMillis();
+
+		ProfileManager.invalidateDecodeCache(session.entryId);
+		ProfileManager.saveCurrent();
+	}
+}

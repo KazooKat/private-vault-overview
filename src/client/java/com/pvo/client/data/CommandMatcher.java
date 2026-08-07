@@ -6,8 +6,8 @@ import java.util.regex.Pattern;
 
 /**
  * Decides whether a command the player just sent is one of their configured vault
- * commands. Plain data handling, no Minecraft types: this package must stay loadable
- * on a bare JVM so it can be unit tested outside the game.
+ * commands. Plain string handling, no Minecraft types, so it can be unit tested on a
+ * bare JVM -- see {@link VaultEntry} for which classes in this package share that.
  */
 public final class CommandMatcher {
 	private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
