@@ -30,8 +30,8 @@ import java.util.Map;
 
 /**
  * The vault gallery: every configured vault as a tile showing what was last seen inside it.
- * Clicking a tile sends that vault's command; the pencil opens its editor; the "+" tile makes
- * a new one.
+ * Clicking a tile sends that vault's command; the star bookmarks it and the pencil opens its
+ * editor; the "+" tile makes a new one.
  *
  * <p>All geometry lives in {@link TileLayout}, in content space. This class adds
  * {@link #TITLE_BAR_H} to reach screen space and does so through {@link #onScreen} alone, so
@@ -44,7 +44,10 @@ public class GalleryScreen extends Screen {
 	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
 	private static final float ITEM_SCALE = 0.75f;
 
-	/** Clickable pencil in the tile's top-right corner, shown on hover. */
+	/**
+	 * Clickable pencil in the tile's top-right corner, shown on hover. The quick-bookmark star
+	 * uses the same size and sits immediately to its left; see {@link #starZone}.
+	 */
 	private static final int EDIT_ZONE = 12;
 
 	/** One wheel notch. Roughly a fifth of a tile, so a flick moves about half a row. */
@@ -62,11 +65,22 @@ public class GalleryScreen extends Screen {
 	private static final int COL_TILE_BORDER_HOVER = 0xFFFFFFFF;
 	private static final int COL_NAME = 0xFFE0E0E0;
 	private static final int COL_STAR = 0xFFFFD700;
+
+	/** The star's un-bookmarked state: legible enough to invite a click, dim enough to read as off. */
+	private static final int COL_STAR_OFF = 0xFF999999;
+
 	private static final int COL_PENCIL = 0xFFCCCCCC;
 	private static final int COL_SLOT = 0xFF212121;
-	private static final int COL_UNSEEN_CELL = 0xFF383838;
-	private static final int COL_WATERMARK = 0xFF888888;
 	private static final int COL_PLUS = 0xFF9A9A9A;
+
+	// A vault nobody has opened yet is drawn in red throughout -- background, cells and watermark
+	// alike -- so "there is nothing here to show you" reads at a glance across a full gallery
+	// rather than only from the small grey watermark it used to be. The hover pair keeps the same
+	// step the grey pair uses, so a red tile lights up by as much as any other.
+	private static final int COL_TILE_BG_UNSEEN = 0xFF3A2626;
+	private static final int COL_TILE_BG_UNSEEN_HOVER = 0xFF4C3838;
+	private static final int COL_UNSEEN_CELL = 0xFF4A2E2E;
+	private static final int COL_WATERMARK = 0xFFFF5555;
 
 	/**
 	 * Resolved icons, keyed by the icon's item id rather than by entry. Keying on the string
@@ -132,6 +146,16 @@ public class GalleryScreen extends Screen {
 	/** The pencil's hit box within an already-on-screen tile rect. */
 	private static TileLayout.Rect editZone(TileLayout.Rect tile) {
 		return new TileLayout.Rect(tile.x() + tile.w() - EDIT_ZONE - 2, tile.y() + 2, EDIT_ZONE, EDIT_ZONE);
+	}
+
+	/**
+	 * The quick-bookmark star's hit box: the same square as the pencil, immediately to its left.
+	 * Derived from {@link #editZone} rather than measured from the tile again, so the two cannot
+	 * drift into each other if the pencil ever moves.
+	 */
+	private static TileLayout.Rect starZone(TileLayout.Rect tile) {
+		TileLayout.Rect edit = editZone(tile);
+		return new TileLayout.Rect(edit.x() - EDIT_ZONE, edit.y(), EDIT_ZONE, EDIT_ZONE);
 	}
 
 	// ---------------------------------------------------------------- rendering
@@ -204,20 +228,27 @@ public class GalleryScreen extends Screen {
 	 */
 	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry, boolean hovered,
 			int mouseX, int mouseY) {
-		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), hovered ? COL_TILE_BG_HOVER : COL_TILE_BG);
-		g.outline(r.x(), r.y(), r.w(), r.h(), hovered ? COL_TILE_BORDER_HOVER : COL_TILE_BORDER);
+		boolean unseen = isUnseen(entry);
+
+		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), tileBackground(unseen, hovered));
+		g.outline(r.x(), r.y(), r.w(), r.h(), tileBorder(entry, hovered));
 
 		g.item(iconFor(entry), r.x() + 8, r.y() + 2);
 
 		// Truncated to stop short of the star and pencil, both of which sit further right.
 		String name = entry.displayName == null ? "" : entry.displayName;
-		g.text(font, font.plainSubstrByWidth(name, nameWidth()), r.x() + 28, r.y() + 6, COL_NAME);
+		int nameColor = entry.colorArgb == 0 ? COL_NAME : opaque(entry.colorArgb);
+		g.text(font, font.plainSubstrByWidth(name, nameWidth()), r.x() + 28, r.y() + 6, nameColor);
 
-		if (entry.bookmarked) {
-			g.text(font, "★", r.x() + r.w() - 30, r.y() + 6, COL_STAR);
+		// One star, not two. The badge marking a vault as bookmarked is the same glyph as the
+		// button that toggles it, so they are the same star: always drawn gold when bookmarked,
+		// and drawn grey on hover when not, as the invitation to bookmark it.
+		if (entry.bookmarked || hovered) {
+			TileLayout.Rect star = starZone(r);
+			g.text(font, "★", star.x() + 2, star.y() + 2, entry.bookmarked ? COL_STAR : COL_STAR_OFF);
 		}
 
-		ItemStack hoveredStack = isUnseen(entry)
+		ItemStack hoveredStack = unseen
 				? drawUnseenGrid(g, r)
 				: drawContentsGrid(g, r, entry, hovered, mouseX, mouseY);
 
@@ -229,9 +260,46 @@ public class GalleryScreen extends Screen {
 		return hoveredStack;
 	}
 
-	/** {@code rows == 0 && contents == null} is the never-seen marker on {@link VaultEntry}. */
+	/**
+	 * {@code rows == 0 && contents == null} is the never-seen marker on {@link VaultEntry}.
+	 *
+	 * <p>Deliberately not "has no items": a vault that was opened and found empty has
+	 * {@code contents} -- an array of empty slots, which is a real answer -- and is drawn as the
+	 * ordinary empty grid it is. Only a vault nobody has ever opened gets the red treatment,
+	 * because only that one has nothing to say.
+	 */
 	private static boolean isUnseen(VaultEntry entry) {
 		return entry.rows == 0 && entry.contents == null;
+	}
+
+	private static int tileBackground(boolean unseen, boolean hovered) {
+		if (unseen) {
+			return hovered ? COL_TILE_BG_UNSEEN_HOVER : COL_TILE_BG_UNSEEN;
+		}
+
+		return hovered ? COL_TILE_BG_HOVER : COL_TILE_BG;
+	}
+
+	/**
+	 * A tile's outline: the vault's own colour when it has one, the default grey when it does not,
+	 * and white under the cursor either way -- a colour the player chose must not cost them the
+	 * hover feedback, and no chosen colour can be brighter than white.
+	 */
+	private static int tileBorder(VaultEntry entry, boolean hovered) {
+		if (hovered) {
+			return COL_TILE_BORDER_HOVER;
+		}
+
+		return entry.colorArgb == 0 ? COL_TILE_BORDER : opaque(entry.colorArgb);
+	}
+
+	/**
+	 * Forces the alpha byte on. A colour the player typed as {@code RRGGBB} is stored exactly as
+	 * they typed it, which leaves alpha 0 -- and every fill and text call here takes ARGB, so
+	 * drawing it unchanged would render nothing at all.
+	 */
+	private static int opaque(int argb) {
+		return 0xFF000000 | argb;
 	}
 
 	/**
@@ -339,8 +407,8 @@ public class GalleryScreen extends Screen {
 
 	/** Width the display name may occupy before it would run into the star or the pencil. */
 	private static int nameWidth() {
-		// Name starts 28 in; the star sits 30 from the right edge. The brief's TILE_W - 56 would
-		// overlap it by two pixels.
+		// Name starts 28 in and the star's zone begins 26 from the right edge, so this leaves four
+		// pixels of clearance. The brief's TILE_W - 56 would eat two of them.
 		return TileLayout.TILE_W - 58;
 	}
 
@@ -405,6 +473,16 @@ public class GalleryScreen extends Screen {
 			if (entry == null) {
 				// Laid out from the same profile a moment ago, so this means it vanished
 				// underneath us. Swallow the click rather than acting on the wrong vault.
+				return true;
+			}
+
+			// Both corner zones are tested before the tile body, so neither runs the vault's
+			// command. The star toggles in place: the tile moves between the bookmarked and
+			// normal sections on the next frame by itself, because the layout is derived from
+			// the profile every time it is drawn.
+			if (starZone(r).contains(mx, my)) {
+				entry.bookmarked = !entry.bookmarked;
+				ProfileManager.saveCurrent();
 				return true;
 			}
 
