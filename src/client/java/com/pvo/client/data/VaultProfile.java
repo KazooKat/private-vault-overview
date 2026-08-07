@@ -70,13 +70,19 @@ public class VaultProfile {
 	}
 
 	/**
-	 * The command base to actually build commands from. A profile whose base was cleared in
-	 * settings or emptied by hand would otherwise produce a command of " 4" or "null 4", and
-	 * that string is what gets sent to the server, so an unusable base falls back to the default
-	 * rather than being written into a vault the player then has to fix by hand.
+	 * The command base to actually build commands from, in wire form. A profile whose base was
+	 * cleared in settings or emptied by hand would otherwise produce a command of " 4" or
+	 * "null 4", and that string is what gets sent to the server, so an unusable base falls back
+	 * to the default rather than being written into a vault the player then has to fix by hand.
+	 *
+	 * <p>Reduced by {@link CommandMatcher#forSending} rather than by a trim of its own, so a base
+	 * the player typed as "/pv" -- the honest answer to "what is the command?" -- loses its chat
+	 * slash here instead of being baked into every command created afterwards. That also covers
+	 * null and blank, both of which it returns empty for.
 	 */
 	public String effectiveCommandBase() {
-		return commandBase == null || commandBase.isBlank() ? DEFAULT_COMMAND_BASE : commandBase.trim();
+		String s = CommandMatcher.forSending(commandBase);
+		return s.isEmpty() ? DEFAULT_COMMAND_BASE : s;
 	}
 
 	/** One past the highest order position in use, which is where an appended vault belongs. */

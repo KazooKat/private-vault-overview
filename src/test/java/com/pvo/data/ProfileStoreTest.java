@@ -202,10 +202,11 @@ class ProfileStoreTest {
     }
 
     /**
-     * A profile written by v1.0 has none of these keys, so every one of them has to come back as
-     * the documented default rather than as Java's zero-value for its type -- a null command base
-     * would build broken commands, and the settings would read as deliberately-off rather than
-     * never-set.
+     * A profile written by v1.0 has none of these keys and must still load as a working v1.1
+     * profile. Five of the six defaults happen to equal Java's zero-value for their type, so this
+     * pins the contract rather than proving the initializers fire; {@code commandBase} is the one
+     * that would differ -- absent means "pv", not null -- and it is the one that would build
+     * broken commands if it regressed.
      */
     @Test void v11KeysAbsentFromTheFileTakeTheirDefaults() throws IOException {
         Path f = dir.resolve("s.json");
@@ -241,6 +242,36 @@ class ProfileStoreTest {
         VaultProfile missing = new VaultProfile();
         missing.commandBase = null;
         assertEquals("pv 1", missing.createNext().command);
+    }
+
+    /**
+     * A field initializer only covers a key that is absent. An explicit null is a value Gson
+     * assigns, so the initializer is gone and every reader of {@code commandBase} is looking at
+     * null -- which is the whole reason the fallback is a method rather than a load-time repair.
+     */
+    @Test void anExplicitJsonNullClobbersTheCommandBaseInitializerButNotTheFallback() throws IOException {
+        Path f = dir.resolve("s.json");
+        Files.writeString(f, "{\"entries\":[{\"id\":1}],\"commandBase\":null}");
+
+        VaultProfile p = ProfileStore.load(f);
+        assertNull(p.commandBase, "an explicit null overwrites the initializer");
+        assertEquals("pv", p.effectiveCommandBase());
+    }
+
+    /**
+     * Commands are stored in wire form, without the chat slash. A player who types "/pv" into the
+     * settings field is giving a perfectly reasonable answer to "what is the command?", so the
+     * slash comes off here rather than being written into every vault created afterwards.
+     */
+    @Test void effectiveCommandBaseStripsTheChatSlashSoNewCommandsStayInWireForm() {
+        VaultProfile p = new VaultProfile();
+        p.commandBase = "/pv";
+        assertEquals("pv", p.effectiveCommandBase());
+        assertEquals("pv 1", p.createNext().command);
+
+        p.commandBase = "  /vault  ";
+        assertEquals("vault", p.effectiveCommandBase());
+        assertEquals("vault 2", p.createNext().command);
     }
 
     @Test void createNextSortsEachNewVaultPastTheHighestExistingOne() {
