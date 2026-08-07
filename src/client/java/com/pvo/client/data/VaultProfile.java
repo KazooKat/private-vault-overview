@@ -8,6 +8,9 @@ public class VaultProfile {
 	/** The format this code writes. Raise it only alongside a reader that handles the old shape. */
 	public static final int CURRENT_FORMAT_VERSION = 1;
 
+	/** What {@link #commandBase} falls back to: the command the mod is named for. */
+	public static final String DEFAULT_COMMAND_BASE = "pv";
+
 	/**
 	 * Which revision of the profile format this file is. Written on every save; a file from
 	 * before the stamp existed leaves this initialiser untouched, which is correct -- version 1
@@ -16,6 +19,23 @@ public class VaultProfile {
 	public int formatVersion = CURRENT_FORMAT_VERSION;
 
 	public List<VaultEntry> entries = new ArrayList<>();
+
+	/**
+	 * First word of the command a new vault opens with, stored in wire form (no leading slash).
+	 * Servers vary -- {@code /pv}, {@code /vault}, {@code /pvault} -- so this is per profile, and
+	 * per profile means per server. Only new commands are built from it: changing it leaves the
+	 * commands already stored on existing vaults alone.
+	 */
+	public String commandBase = DEFAULT_COMMAND_BASE;
+
+	/** Rename a vault to its container's title whenever one is captured. */
+	public boolean autoNaming = false;
+
+	/** Draw the stack size in the corner of every cell holding more than one item. */
+	public boolean showStackNumbers = false;
+
+	/** Order tiles by {@link VaultEntry#sortIndex} instead of by id, and allow drag reordering. */
+	public boolean customSort = false;
 
 	/**
 	 * Lower bound for the next id, raised on every create and never lowered. Persisted
@@ -49,14 +69,30 @@ public class VaultProfile {
 		return entries.stream().filter(e -> e.id == id).findFirst().orElse(null);
 	}
 
-	/** Appends a vault with default name, command and icon, and returns it. */
+	/**
+	 * The command base to actually build commands from. A profile whose base was cleared in
+	 * settings or emptied by hand would otherwise produce a command of " 4" or "null 4", and
+	 * that string is what gets sent to the server, so an unusable base falls back to the default
+	 * rather than being written into a vault the player then has to fix by hand.
+	 */
+	public String effectiveCommandBase() {
+		return commandBase == null || commandBase.isBlank() ? DEFAULT_COMMAND_BASE : commandBase.trim();
+	}
+
+	/** One past the highest order position in use, which is where an appended vault belongs. */
+	private int nextSortIndex() {
+		return entries.stream().mapToInt(e -> e.sortIndex).max().orElse(-1) + 1;
+	}
+
+	/** Appends a vault with default name, command, icon and order position, and returns it. */
 	public VaultEntry createNext() {
 		int id = nextId();
 		VaultEntry e = new VaultEntry();
 		e.id = id;
 		e.displayName = "Vault " + id;
-		e.command = "pv " + id; // stored without the leading slash
+		e.command = effectiveCommandBase() + " " + id; // stored without the leading slash
 		e.iconItemId = "minecraft:chest";
+		e.sortIndex = nextSortIndex();
 		entries.add(e);
 		nextIdFloor = Math.max(nextIdFloor, id + 1);
 		return e;

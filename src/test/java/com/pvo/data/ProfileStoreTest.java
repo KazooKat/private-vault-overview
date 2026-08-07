@@ -178,6 +178,80 @@ class ProfileStoreTest {
         assertEquals(1, ProfileStore.load(f).formatVersion);
     }
 
+    @Test void roundTripPreservesSettingsAndPerVaultColourAndOrder() {
+        VaultProfile p = new VaultProfile();
+        p.commandBase = "vault";
+        p.autoNaming = true;
+        p.showStackNumbers = true;
+        p.customSort = true;
+        VaultEntry e = p.createNext();
+        e.colorArgb = 0xFF3366CC;
+        e.sortIndex = 7;
+
+        Path f = dir.resolve("s.json");
+        ProfileStore.save(f, p);
+        VaultProfile q = ProfileStore.load(f);
+
+        assertEquals("vault", q.commandBase);
+        assertTrue(q.autoNaming);
+        assertTrue(q.showStackNumbers);
+        assertTrue(q.customSort);
+        VaultEntry r = q.byId(1);
+        assertEquals(0xFF3366CC, r.colorArgb);
+        assertEquals(7, r.sortIndex);
+    }
+
+    /**
+     * A profile written by v1.0 has none of these keys, so every one of them has to come back as
+     * the documented default rather than as Java's zero-value for its type -- a null command base
+     * would build broken commands, and the settings would read as deliberately-off rather than
+     * never-set.
+     */
+    @Test void v11KeysAbsentFromTheFileTakeTheirDefaults() throws IOException {
+        Path f = dir.resolve("s.json");
+        Files.writeString(f, "{\"formatVersion\":1,\"entries\":[{\"id\":1}]}");
+
+        VaultProfile p = ProfileStore.load(f);
+        assertEquals("pv", p.commandBase);
+        assertFalse(p.autoNaming);
+        assertFalse(p.showStackNumbers);
+        assertFalse(p.customSort);
+        VaultEntry e = p.byId(1);
+        assertEquals(0, e.colorArgb, "0 means no colour set, not transparent black");
+        assertEquals(0, e.sortIndex);
+    }
+
+    @Test void createNextBuildsItsCommandFromTheProfilesCommandBase() {
+        VaultProfile p = new VaultProfile();
+        p.commandBase = "vault";
+        assertEquals("vault 1", p.createNext().command);
+        assertEquals("vault 2", p.createNext().command);
+        assertEquals("vault 3", p.createNext().command);
+    }
+
+    /**
+     * A base the player cleared or a hand-edited null must not silently produce " 1" or "null 1":
+     * the command is what actually gets sent to the server, so it falls back to the default base.
+     */
+    @Test void createNextFallsBackToTheDefaultBaseWhenTheStoredOneIsUnusable() {
+        VaultProfile blank = new VaultProfile();
+        blank.commandBase = "   ";
+        assertEquals("pv 1", blank.createNext().command);
+
+        VaultProfile missing = new VaultProfile();
+        missing.commandBase = null;
+        assertEquals("pv 1", missing.createNext().command);
+    }
+
+    @Test void createNextSortsEachNewVaultPastTheHighestExistingOne() {
+        VaultProfile p = new VaultProfile();
+        assertEquals(0, p.createNext().sortIndex);
+        assertEquals(1, p.createNext().sortIndex);
+
+        p.byId(1).sortIndex = 40;
+        assertEquals(41, p.createNext().sortIndex);
+    }
+
     @Test void saveCreatesMissingParentDirectories() {
         Path f = dir.resolve("a/b/c/s.json");
         VaultProfile p = new VaultProfile();
