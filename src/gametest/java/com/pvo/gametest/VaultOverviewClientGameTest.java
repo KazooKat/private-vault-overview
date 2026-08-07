@@ -17,10 +17,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.ItemStack;
 
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -67,7 +70,10 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		TestWorldSave save;
+
 		try (TestSingleplayerContext singleplayer = context.worldBuilder().setUseConsistentSettings(true).create()) {
+			save = singleplayer.getWorldSave();
 			singleplayer.getConnection().waitForChunksRender();
 
 			emptyGallery(context);
@@ -77,6 +83,16 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			inventoryDuringArmWindow(context);
 			iconPicker(context);
 			deleteSecondVault(context);
+		}
+
+		// Leaving drops the profile from memory, which is what makes the next phase mean something:
+		// anything the gallery can show after rejoining had to be read back off disk.
+		boolean cleared = context.computeOnClient(client -> ProfileManager.current().entries.isEmpty());
+		assertTrue(cleared, "leaving the world should have dropped the in-memory profile");
+
+		try (TestSingleplayerContext rejoined = save.open()) {
+			rejoined.getConnection().waitForChunksRender();
+			rejoinRestoresProfile(context);
 		}
 	}
 
@@ -158,8 +174,21 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		JsonArray contents = entry.getAsJsonArray("contents");
 		assertTrue(contents != null && contents.size() == 27,
 				"27 container slots should be stored, was " + (contents == null ? "none" : contents.size()));
-		assertTrue(contents.toString().contains("diamond"),
-				"the captured contents should mention the diamonds that were in the chest");
+
+		// Checked slot by slot against what PvoTestCommands actually placed. A substring search for
+		// "diamond" would pass just as happily on contents that came back reversed or shifted.
+		assertSlot(contents, 0, "minecraft:diamond", 5);
+		assertSlot(contents, 1, "minecraft:iron_ingot", 12);
+		assertSlot(contents, 4, "minecraft:golden_apple", 3);
+		assertSlot(contents, 13, "minecraft:netherite_ingot", 2);
+		assertSlot(contents, 22, "minecraft:ender_pearl", 16);
+		assertSlot(contents, 26, "minecraft:emerald", 7);
+
+		// The gaps matter as much as the items: 12 and 14 straddle a filled slot, so a capture that
+		// slid by one would land in one of them.
+		for (int empty : new int[] { 2, 3, 12, 14, 25 }) {
+			assertSlotEmpty(contents, empty);
+		}
 
 		openGallery(context);
 		screenshot(context, "gallery-captured");
@@ -243,6 +272,69 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 		assertTrue(diskEntryOrNull(context, 2) == null, "the deleted vault should be gone from disk too");
 		closeGallery(context);
+	}
+
+	/** What survived a trip through the profile file, gathered in one hop to the client thread. */
+	private record Restored(String name, int rows, int slots, String icon, boolean bookmarked, boolean secondGone) {
+	}
+
+	/**
+	 * Quitting and rejoining the same world restores the tiles from the profile, and the vault
+	 * deleted before quitting stays deleted.
+	 *
+	 * <p>This is the only phase that exercises the mod <em>reading</em> a profile back in a live
+	 * client. Everything before it was written by the same session that made the edits.
+	 */
+	private void rejoinRestoresProfile(ClientGameTestContext context) {
+		Restored restored = context.computeOnClient(client -> {
+			VaultEntry first = ProfileManager.current().byId(1);
+
+			if (first == null) {
+				return new Restored(null, -1, -1, null, false, ProfileManager.current().byId(2) == null);
+			}
+
+			return new Restored(
+					first.displayName,
+					first.rows,
+					first.contents == null ? -1 : first.contents.size(),
+					first.iconItemId,
+					first.bookmarked,
+					ProfileManager.current().byId(2) == null);
+		});
+
+		assertTrue("Test".equals(restored.name()), "rejoining should restore the name, got " + restored.name());
+		assertTrue(restored.rows() == 3, "rejoining should restore rows == 3, got " + restored.rows());
+		assertTrue(restored.slots() == 27, "rejoining should restore 27 slots, got " + restored.slots());
+		assertTrue("minecraft:diamond_ore".equals(restored.icon()),
+				"rejoining should restore the icon, got " + restored.icon());
+		assertTrue(restored.bookmarked(), "rejoining should restore the bookmark");
+		assertTrue(restored.secondGone(), "the vault deleted before quitting should still be gone after rejoining");
+
+		openGallery(context);
+
+		// Decoding runs the reloaded JSON back through the item codecs. The decode cache is cleared
+		// on every join, so this cannot be answered from anything left over in memory.
+		String[] decoded = context.computeOnClient(client -> {
+			List<ItemStack> stacks = ProfileManager.decodedContents(ProfileManager.current().byId(1));
+
+			if (stacks.size() != 27) {
+				return new String[] { "size=" + stacks.size(), "" };
+			}
+
+			return new String[] { describe(stacks.get(0)), describe(stacks.get(26)) };
+		});
+
+		assertTrue("minecraft:diamond x5".equals(decoded[0]),
+				"the first stored slot should decode back to 5 diamonds, got " + decoded[0]);
+		assertTrue("minecraft:emerald x7".equals(decoded[1]),
+				"the last stored slot should decode back to 7 emeralds, got " + decoded[1]);
+
+		screenshot(context, "gallery-after-rejoin");
+		closeGallery(context);
+	}
+
+	private static String describe(ItemStack stack) {
+		return BuiltInRegistries.ITEM.getKey(stack.getItem()) + " x" + stack.getCount();
 	}
 
 	// ---------------------------------------------------------------- steps
@@ -439,6 +531,27 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		}
 
 		return null;
+	}
+
+	/** Asserts one stored slot holds exactly this item and count. */
+	private void assertSlot(JsonArray contents, int index, String itemId, int count) {
+		JsonObject slot = contents.get(index).getAsJsonObject();
+		String actualId = slot.has("id") ? slot.get("id").getAsString() : "(empty)";
+
+		assertTrue(itemId.equals(actualId),
+				"slot " + index + " should hold " + itemId + ", held " + actualId);
+
+		// The stack codec omits a count of one, so an absent count means exactly that.
+		int actualCount = slot.has("count") ? slot.get("count").getAsInt() : 1;
+
+		assertTrue(actualCount == count,
+				"slot " + index + " should hold " + count + " x " + itemId + ", held " + actualCount);
+	}
+
+	/** An empty container slot encodes as an empty object. */
+	private void assertSlotEmpty(JsonArray contents, int index) {
+		JsonObject slot = contents.get(index).getAsJsonObject();
+		assertTrue(!slot.has("id"), "slot " + index + " should be empty, held " + slot);
 	}
 
 	private static void assertTrue(boolean condition, String message) {

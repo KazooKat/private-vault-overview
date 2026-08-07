@@ -13,6 +13,8 @@ nothing here works by asking it questions.
 
 ## Using it
 
+![The gallery, with one captured vault](docs/screenshots/gallery-captured.png)
+
 Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebindable under
 **Options → Controls → Private Vault Overview**. The same key, or <kbd>Esc</kbd>, closes it.
 
@@ -23,6 +25,8 @@ Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebinda
   two-click delete.
 - **Bookmarked** vaults are pulled into a **★ Bookmarked** section at the top.
 - A vault nobody has opened yet shows a **NO DATA** watermark instead of a grid.
+
+![A vault that has never been opened](docs/screenshots/gallery-nodata.png)
 
 ### Commands, and the leading slash
 
@@ -48,9 +52,16 @@ vault. While it is open its contents are re-read every tick — the server sends
 its own that lands a tick or more after the screen appears — and the last good reading is written to
 your profile when you close it.
 
-Nothing else is claimed. Your own inventory is excluded explicitly, so pressing <kbd>E</kbd> while a
-vault command is still in flight cannot overwrite a vault with your crafting grid. An armed capture
-that never gets a container gives up silently after five seconds.
+Nothing else is claimed. Pressing <kbd>E</kbd> while a vault command is still in flight cannot
+overwrite a vault with your crafting grid — but it is worth being precise about *why*, because the
+obvious answer is wrong. Slots belonging to your inventory are skipped when a container is read, and
+that alone would not save you: the 2×2 crafting grid and its result slot are not part of your
+inventory container, so they would sail through that filter as five perfectly good "container"
+slots. What actually protects you is that the player's own menus are the only ones numbered zero —
+every menu a server opens is numbered from one — and a menu numbered zero is refused before it can
+be claimed at all.
+
+An armed capture that never gets a container gives up silently after five seconds.
 
 ## Where it is stored
 
@@ -83,9 +94,17 @@ gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
 `runClientGameTest` launches an actual Minecraft client, creates a world, and clicks through the
-gallery, the editor, the icon picker, a full container capture and the delete flow, writing
-screenshots to `build/run/clientGameTest/screenshots`. It is deliberately **not** wired into
-`gradlew build`, which never opens a window.
+gallery, the editor, the icon picker, a full container capture, the delete flow and a quit-and-rejoin
+that proves the profile is read back off disk. Screenshots go to
+`build/run/clientGameTest/screenshots`; the set in [`docs/screenshots/`](docs/screenshots) is a copy
+of one such run, kept so the rendering can be reviewed without running the game.
+
+It is deliberately **not** wired into `gradlew build`, which never opens a window.
+
+The test registers two throwaway server commands, `/pvtest` and `/pvtestempty`, to stand in for a
+vault plugin. They live in the `gametest` source set, whose output is on the classpath of
+`runClientGameTest` **and nothing else** — not `runClient`, not `runServer`, and not the published
+jar. Nothing about them ships.
 
 ## Known limitations
 
