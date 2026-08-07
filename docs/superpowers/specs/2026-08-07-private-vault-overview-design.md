@@ -1,0 +1,99 @@
+# Private Vault Overview — Design
+
+Date: 2026-08-07
+Status: Approved by user (sections 1–3 explicitly; section 4 under "go until implemented")
+
+## Purpose
+
+Client-side Fabric mod for Minecraft Java 26.2. Gives players a gallery GUI of their server-side private vaults (e.g. PlayerVaults-style `/pv N` plugin commands): one tile per vault, showing cached contents once seen, click-to-open, auto-recapture on close.
+
+## Platform
+
+- Mod ID: `private-vault-overview`
+- Loader: Fabric, MC 26.2, Fabric API 0.156.0+26.2 (current as of 2026-07-28)
+- Java version: whatever MC 26.2 requires (verify at scaffold; likely 21+)
+- Mappings/Loom versions: verify against Fabric template generator for 26.2 at scaffold time
+- Client-only mod. No server component. Works on any server whose vaults are opened by a chat command.
+
+## Architecture
+
+Approach chosen: vanilla Fabric + Fabric API only (no UI frameworks). Rationale: the hard part (mini item-grid tile rendering) is custom drawing in any approach; frameworks only ease the easy parts and lag ports on 26.2 (render overhaul / Vulkan backend churn).
+
+### Components
+
+- **`PvoClient`** — client entrypoint. Registers keybind (default grave/`~`, rebindable via vanilla Controls), tick handler for capture timeout, screen events, join/disconnect hooks for profile IO.
+- **`VaultProfile`** — per-server state. Loaded on world/server join, saved on change and on disconnect. File: `config/private-vault-overview/<sanitized-server-address>.json`; singleplayer: `sp_<world-folder>.json`.
+- **`VaultEntry`** — one tile:
+  - `id` (int, stable, never reused)
+  - `displayName` (string, default `"Vault N"`)
+  - `command` (string, default `"/pv N"`)
+  - `iconBlockId` (string, default `minecraft:chest`)
+  - `bookmarked` (bool)
+  - `contents` (rows int + list of serialized ItemStacks) — null until first seen
+  - `lastSeen` (epoch millis)
+- **`CaptureController`** — links a sent command → next opened container screen → snapshot on close.
+- **`GalleryScreen`** — main GUI.
+- **`EditVaultScreen`** — per-vault form: name, command, icon picker, bookmark toggle, delete.
+
+ItemStacks serialize via `ItemStack.CODEC` → JSON. Codec needs registry context, so profile IO only happens while in-world. Row count stored from the actually-opened container (plugins vary 1–6 rows).
+
+## Capture flow
+
+Two entry paths, one pipeline:
+
+1. **Tile click**: `GalleryScreen` closes itself → sends `entry.command` as chat command → `CaptureController.expect(entryId)` armed, 100-tick (5 s) timeout.
+2. **Manual command**: mixin on the outgoing chat-command path (`ClientPlayNetworkHandler` — exact method name verified on 26.2 mappings at scaffold). Normalize the typed string (trim, strip leading `/`, collapse internal whitespace) and compare to each entry's normalized `command`. On match → `expect(entryId)`.
+
+Pipeline:
+- While armed: the next container screen (`HandledScreen` with a container inventory, e.g. generic 9×N) that opens is bound to `entryId`; timeout disarmed.
+- On that screen's close (`ScreenEvents.remove` or mixin): read the handler's server-synced slot stacks, snapshot rows + stacks into `VaultEntry.contents`, stamp `lastSeen`, save profile async.
+- Timeout with no container opened → disarm silently (server denied / cooldown). No data touched.
+- Snapshot happens on **close**, not open — captures state after the player moves items.
+
+Edges:
+- Two rapid commands → second `expect` overwrites first (last-wins).
+- Server opens an unrelated GUI inside the 5 s window → wrong capture possible; accepted risk, self-corrects on next real open.
+
+## Gallery UI
+
+`GalleryScreen`:
+- **Favorites section** on top, only when ≥1 bookmarked: "★ Bookmarked" label + those tiles. Below it, "Vaults" section in numeric id order. Vertical scroll on overflow.
+- **Tile** (~120×90 px, respects GUI scale):
+  - Header: custom block icon + `displayName` + star badge when bookmarked.
+  - Body, seen: mini item grid, actual rows (1–6) × 9, ~12 px cells, item icons drawn scaled; stack-count numbers omitted (too small).
+  - Body, never seen: grayed slot grid + diagonal "NO DATA" watermark overlay.
+- **Hover**: tile border brightens + slight lift. Hovering an individual mini-cell of a seen tile shows the normal item tooltip.
+- **Click** on tile body → run its command (capture flow above).
+- **Edit button**: small pencil, top-right of tile, shown on hover → `EditVaultScreen`.
+- **"+" tile** always last in main section: dashed border, big plus. Click → create entry (next free id N, name "Vault N", command "/pv N") and open `EditVaultScreen` immediately.
+- **`EditVaultScreen`**: name textbox, command textbox, searchable block-icon picker, bookmark toggle, delete (two-click confirm), done → back to gallery.
+- Esc or the keybind closes the gallery. Keybind only opens gallery when no other screen is open.
+
+## Persistence
+
+- Per-server profiles keyed by sanitized server address; singleplayer worlds separate. JSON via Gson in `config/private-vault-overview/`.
+- Save on: entry create/edit/delete, capture, disconnect. Load on join.
+
+## Error handling
+
+- No container opens after command → capture disarms silently after 5 s.
+- Corrupt profile JSON → rename to `.bak`, start fresh, log warning + one in-game toast.
+- ItemStack deserialize failure (removed datapack item etc.) → that slot renders as barrier icon with "unknown item" tooltip; rest of vault unaffected.
+- Registries unavailable (main menu) → profile IO deferred until in-world.
+
+## Testing
+
+- Unit: command normalization/matching; profile serialize→deserialize round-trip (registry-dependent parts behind interfaces or via Fabric loom test env).
+- Build gate: `gradle build` green.
+- Runtime: `runClient`, singleplayer smoke test — keybind opens gallery, + tile creates vault, edit screen works, NO DATA watermark renders.
+- Real `/pv` capture against a live plugin server: **user-verify step** — not reachable from dev environment.
+
+## Decisions log
+
+- Vanilla Fabric over owo-lib/Cloth Config: port-lag risk on 26.2, no help for tile rendering. (User picked A.)
+- Vault list is user-built (start at 0, "+" adds) — no server auto-discovery (fragile parsing).
+- Manual `/pv` chat interception included (user chose over click-through-only).
+- Per-server profiles (user confirmed).
+- Mini 9×6 grid tile render (user confirmed).
+- Bookmark = separate favorites section (user chose over pin-in-place / quick keybind).
+- Implementation to be executed with Opus agent swarm (user directive, twice).
