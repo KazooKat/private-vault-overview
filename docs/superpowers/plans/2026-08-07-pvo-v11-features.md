@@ -1,0 +1,126 @@
+# Private Vault Overview v1.1 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Seven v1.1 features per the spec's "v1.1 amendment" section: per-server settings + SettingsScreen, auto-add typed vaults, auto-naming from vault titles, per-vault color coding, stack-count tooltip/numbers, custom drag-sort, and red-shaded NO DATA visuals.
+
+**Architecture:** Purely additive on v1.0.0 (`745cdfb`). New MC-free logic (auto-add parse, sort ordering) follows the established seam: pure classes in `com.pvo.client.data`/`gui` + JUnit; MC-bound wiring in CaptureGlue/screens follows their existing patterns. Profile format stays version 1 — all new fields default via Gson initializers.
+
+**Tech Stack:** unchanged (Fabric MC 26.2, Java 25, JUnit 5, client gametest).
+
+## Global Constraints
+
+- Everything in the v1.0 plan's Global Constraints still binds (Mojang names, ARGB colors, `extractRenderState`, `gui.setScreen`, event-object input, etc.). The codebase itself is now the primary API reference — follow the patterns in `GalleryScreen`/`EditVaultScreen`/`CaptureGlue`/`ProfileManager`; research docs in `docs/superpowers/research/` remain authoritative for API shapes.
+- Known house facts (do not re-derive): Loom 1.17.18 test classpath already sees client sources; `BuiltInRegistries` lookups gate on `containsKey`; `setInitialFocus()` must be overridden not called; per-screen ScreenEvents listeners drop on resize (Session pattern in CaptureGlue handles it); stored command = wire form (`forSending` at storage, verbatim at send, `normalize` for matching only); never rewrite `contents` not freshly captured; ProfileStore.load/save throw UncheckedIOException (ProfileManager wraps).
+- New profile fields MUST have Gson field initializers so absent keys default correctly (pattern: `VaultProfile.formatVersion`). formatVersion stays 1.
+- Suite baseline at branch start: 62 tests, 0 failures. Every task ends with the FULL suite green (`.\gradlew.bat cleanTest test`) + `build` green. Tasks touching client wiring/screens also boot-check `runClient`; Task 7 runs the gametest.
+- Commit per task; stage only files touched.
+
+---
+
+### Task 1: Data model + settings fields
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/data/VaultEntry.java`, `src/client/java/com/pvo/client/data/VaultProfile.java`
+- Test: `src/test/java/com/pvo/data/ProfileStoreTest.java` (add methods)
+
+**Interfaces:**
+- Consumes: existing model.
+- Produces: `VaultEntry` += `public int colorArgb = 0;` (0 = unset) and `public int sortIndex = 0;`. `VaultProfile` += `public String commandBase = "pv";`, `public boolean autoNaming = false;`, `public boolean showStackNumbers = false;`, `public boolean customSort = false;`. `VaultProfile.createNext()` sets the new entry's `sortIndex` to (max existing sortIndex)+1 and builds its default command from `commandBase` (not hardcoded "pv"): `command = commandBase + " " + id`.
+
+- [ ] **Step 1: Failing tests** (add to ProfileStoreTest): round-trip preserves all six new fields (set non-defaults, save, load, assert); absent keys in a raw JSON literal default correctly (write `{"formatVersion":1,"entries":[{"id":1}]}`, assert loaded profile has commandBase "pv", autoNaming false, showStackNumbers false, customSort false, entry colorArgb 0, sortIndex 0); `createNext()` on a profile with `commandBase = "vault"` yields command `"vault 3"` (after two creates); `createNext()` sortIndex increments past max.
+- [ ] **Step 2: Run, see fail. Step 3: Implement. Step 4: Full suite green (62 → 66+). Step 5: Commit** `feat: v1.1 data model - settings, color, sort index`
+
+---
+
+### Task 2: Auto-add typed vaults
+
+**Files:**
+- Create: `src/client/java/com/pvo/client/data/AutoAdd.java`
+- Modify: `src/client/java/com/pvo/client/capture/CaptureGlue.java`
+- Test: `src/test/java/com/pvo/data/AutoAddTest.java`
+
+**Interfaces:**
+- Produces: `AutoAdd.parseIndex(String sentCommand, String commandBase) -> OptionalInt` — MC-free: normalize both (reuse `CommandMatcher.normalize` semantics), match `<base> <positive integer>` exactly (no extra args), return the integer. `AutoAdd.createFor(VaultProfile p, int vaultNumber) -> VaultEntry` — creates entry named "Vault N" with command `p.commandBase + " " + N` and next sortIndex; **id is `nextId()` as usual, N only appears in name/command**; if an entry with that normalized command already exists, return it instead (idempotent).
+- CaptureGlue COMMAND listener: current behavior when `match` hits; when it misses, `AutoAdd.parseIndex` → on hit, `createFor` + `ProfileManager.saveCurrent()` + arm. (Read the existing listener first; keep it one small block.)
+
+- [ ] **Step 1: Failing tests**: parseIndex hits on "pv 7"/" /PV  7 " with base "pv"; misses on "pv" (no number), "pv 7 extra", "pvx 7", "home 7" with base "pv"; hits "vault 3" with base "vault"; createFor is idempotent (second call returns same entry, entries size unchanged); createFor numbering: on empty profile, "pv 7" creates entry id 1 command "pv 7" name "Vault 7".
+- [ ] **Step 2-4: RED → implement → full suite green. Step 5: Wire CaptureGlue** (compile + boot gate). **Step 6: Commit** `feat: auto-add vault tiles from typed commands`
+
+---
+
+### Task 3: Auto-naming + state visuals + color render
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/capture/CaptureGlue.java`, `src/client/java/com/pvo/client/gui/GalleryScreen.java`
+
+**Interfaces:**
+- Auto-naming: CaptureGlue's Session captures `screen.getTitle().getString()` at bind time; in `commit()`, if `ProfileManager.current().autoNaming` and the title is non-blank, set `entry.displayName = title.trim()` (cap length ~48).
+- State visuals in GalleryScreen: three states — never seen (`rows==0 && contents==null`): tile background `0xFF3A2626`-ish dark red tint, cell fills red-tinted (`0xFF4A2E2E`), watermark text "NO DATA" in `0xFFFF5555`; seen-but-empty (contents present, all stacks empty): render the normal slot grid exactly like a seen vault (which it is), NO watermark, normal colors; seen-with-items: unchanged.
+- Color render: when `entry.colorArgb != 0`, tile border uses it (hover still brightens: blend toward white or draw white), header name text uses it; otherwise current grays. Keep ARGB discipline — a stored `0xRRGGBB` without alpha must be OR'd with `0xFF000000` at render (store what the user typed; force opaque on draw).
+
+- [ ] **Step 1: Implement** (no unit-testable logic beyond what exists; follow current render code style). **Step 2: Full suite green + build + runClient boot. Step 3: Commit** `feat: auto-naming, red no-data, per-vault colors`
+
+---
+
+### Task 4: Stack counts
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/gui/GalleryScreen.java`
+
+**Interfaces:**
+- Cell tooltip: replace the plain item tooltip with `setTooltipForNextFrame(font, List.of(stack.getHoverName(), Component.literal("Count: " + stack.getCount())), Optional.empty(), x, y)` (research §3 lists this overload). Count line only when count > 0; keep full item tooltip if simpler — but count must be visible either way.
+- `showStackNumbers` on: for each non-empty cell with count > 1, draw the count bottom-right of the cell at half scale (translate/scale pattern, white text `0xFFFFFFFF` with shadow), AFTER the item so it draws on top.
+
+- [ ] **Step 1: Implement. Step 2: Full suite + build + boot. Step 3: Commit** `feat: stack count tooltip and optional cell numbers`
+
+---
+
+### Task 5: SettingsScreen + color field in editor
+
+**Files:**
+- Create: `src/client/java/com/pvo/client/gui/SettingsScreen.java`
+- Modify: `src/client/java/com/pvo/client/gui/GalleryScreen.java` (gear button), `src/client/java/com/pvo/client/gui/EditVaultScreen.java` (color field)
+
+**Interfaces:**
+- `SettingsScreen()` (no args; reads/writes `ProfileManager.current()`): centered column following EditVaultScreen's exact widget patterns — EditBox "Vault command base" (writes `commandBase`, store via `CommandMatcher.forSending` so a typed "/pv" is stored "pv"), three toggle buttons ("Auto-naming: On/Off", "Stack numbers: On/Off", "Custom sort: On/Off") flipping their booleans + setMessage, Done → `saveCurrent()` + back to GalleryScreen. Esc = Done. Null-profile-path safe (settings write to the in-memory profile regardless; save no-ops when unsaveable — existing behavior).
+- Gallery gear: "⚙" text button in the title bar right edge (follow the existing title-bar draw; use `Button.builder` widget, NOT hand hit-testing, since it sits outside the scissored viewport). If ⚙ risks tofu, label it "Settings" — implementer checks a screenshot in Task 7, default to the word if unsure (house precedent: Task 8 chose words over glyphs).
+- EditVaultScreen color: EditBox "Color (hex, blank = none)" seeded from `colorArgb == 0 ? "" : String.format("#%06X", colorArgb & 0xFFFFFF)`; responder parses `#RRGGBB`/`RRGGBB` → `colorArgb = 0xFF000000 | rgb` (invalid/blank → 0, never crash); a 12×12 live swatch drawn next to it in `extractRenderState`.
+
+- [ ] **Step 1: Implement all three. Step 2: Full suite + build + runClient boot. Step 3: Commit** `feat: settings screen and vault color picker`
+
+---
+
+### Task 6: Custom sorting + drag
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/gui/TileLayout.java` (pure helper), `src/client/java/com/pvo/client/gui/GalleryScreen.java`, `src/client/java/com/pvo/client/data/VaultProfile.java` (order helper)
+- Test: `src/test/java/com/pvo/gui/TileLayoutTest.java`, `src/test/java/com/pvo/data/ProfileStoreTest.java` (order helper tests may live here or a new file)
+
+**Interfaces:**
+- `VaultProfile.orderedIds(boolean customSort) -> List<Integer>` — MC-free: numeric mode = ids ascending (current behavior); custom = by `sortIndex` ascending, ties by id. `VaultProfile.moveBefore(int draggedId, int targetIdOrMinusOne)` — reassigns `sortIndex` values (simple renumber 0..n-1 after reorder; -1 = move to end). Bookmarked/normal partition happens AFTER ordering, as today.
+- `TileLayout.insertionIndex(List<Placed> placed, double mx, double my) -> int` — MC-free: given the currently laid-out tiles of ONE section and a cursor, return the index the dragged tile would drop at (nearest slot by tile-center distance; end if past last). Unit-test it.
+- GalleryScreen: sort toggle button in title bar ("Sort: Numeric"/"Sort: Custom", writes `customSort`, saves); when custom mode: `mouseClicked` on a tile body starts a potential drag (record entry + press pos) instead of instantly running the command — command runs on `mouseReleased` iff the cursor never moved >4px (click vs drag discrimination); while dragging, tile renders semi-transparent at cursor (draw last, outside scissor is fine) and a highlight line shows the insertion slot; on release over its own section, `moveBefore` + save. Dragging across sections is a no-op (favorites stay favorites). Numeric mode: exact current click behavior, zero drag code active.
+
+- [ ] **Step 1: Failing tests** for `orderedIds` (numeric, custom, ties), `moveBefore` (start/middle/end/-1, renumber invariant), `insertionIndex` (before first, between, past end). **Step 2-3: RED → implement pure parts → green. Step 4: GalleryScreen wiring. Step 5: Full suite + build + boot. Step 6: Commit** `feat: custom sort mode with drag reorder`
+
+---
+
+### Task 7: Gametest extension + README + polish
+
+**Files:**
+- Modify: `src/gametest/java/com/pvo/gametest/VaultOverviewClientGameTest.java`, `README.md`, screenshots in `docs/screenshots/`
+
+**Interfaces:** consumes everything.
+
+- [ ] **Step 1: Extend the gametest** (follow its existing phase style) with, minimum: (a) auto-add — send `pv 2` via the connection (no tile exists), assert a "Vault 2" entry appears in the profile and capture binds when the test container opens; (b) settings screen — open via gear button click, toggle stack numbers + custom sort, Done, assert persisted fields; (c) color — set a hex color via EditVaultScreen's field, screenshot the tinted tile; (d) red NO DATA — screenshot; (e) stack numbers on — screenshot showing digits; (f) custom sort persistence — call the same click-path a user would where feasible, else set sortIndex via UI drag if the input API allows drag (mouse press-move-release), else assert `orderedIds` effect through the profile after `moveBefore` triggered by a scripted drag; document exactly which input path was used. Read the new screenshots yourself and report what they show.
+- [ ] **Step 2: README** — new "Settings" section (gear, four settings, auto-naming overwrite semantics), auto-add behavior, colors, counts, custom sort, updated screenshots (swap stale ones).
+- [ ] **Step 3: Full gate**: `cleanTest test` green, `clean build` green, `runClientGameTest` green. **Step 4: Commit** `feat: v1.1 gametest coverage, readme`
+
+---
+
+## Execution notes
+
+- Task 1 first; 2-6 sequential (Tasks 3/4/5/6 all touch GalleryScreen — do not parallelize); 7 last.
+- GalleryScreen is growing: if any task pushes it past ~600 lines, extract a `TileRenderer` helper rather than inlining more — note it in the report, don't restructure beyond that.
+- Release after final review: version bump to 1.1.0 in gradle.properties happens at release time (controller does it), not in a task.

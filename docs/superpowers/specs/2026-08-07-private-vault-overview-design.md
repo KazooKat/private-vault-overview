@@ -97,6 +97,18 @@ Live-source research (docs/superpowers/research/) corrected the design in four w
 3. **Mojang names, no mappings.** MC 26.1+ ships unobfuscated; Yarn is discontinued. All API names in the plan are real jar names (`GuiGraphicsExtractor`, `ClientPacketListener.sendCommand` (no leading slash), `Minecraft.getInstance().gui.setScreen`, `KeyMappingHelper`).
 4. **Contents stored as opaque JSON.** Profile files hold vault contents as a raw JSON array (encoded via `ItemStack.OPTIONAL_CODEC` + `RegistryOps` while in-world); profile IO itself is registry-free and unit-testable. Decode happens lazily for rendering, cached, in-world only.
 
+## v1.1 amendment (2026-08-07, approved)
+
+Seven additions, user-clarified:
+
+1. **Per-server settings** stored in the profile JSON (additive fields, Gson-initializer defaults, formatVersion stays 1): `commandBase` ("pv"), `autoNaming` (false), `showStackNumbers` (false), `customSort` (false). Gear button in gallery title bar opens a SettingsScreen.
+2. **Auto-add**: typed command that matches no tile but parses as `<commandBase> <integer>` (normalized) auto-creates the entry (command "<base> N", name "Vault N"), saves, arms capture.
+3. **Auto-naming toggle**: when on, each capture overwrites `displayName` with the vault screen's non-blank title (server custom names win every capture; off = manual names untouched).
+4. **Color coding**: `VaultEntry.colorArgb` (0 = unset), hex field `#RRGGBB` + live swatch in EditVaultScreen; tile border + header name tinted (full RGB picker per user choice).
+5. **Stack counts**: cell tooltip = item name + "Count: N" line (always); `showStackNumbers` additionally draws half-scale count digits bottom-right of cells.
+6. **Custom sorting**: `VaultEntry.sortIndex`; gallery button toggles Numeric (by id) ↔ Custom (by sortIndex); in Custom mode tiles drag-reorder (within their section), order persists.
+7. **State visuals**: never-seen = red-shaded (dark-red tile tint, red cells, red NO DATA text); seen-but-empty = normal empty slot grid, no watermark (user chose no label); seen-with-items unchanged.
+
 ## Decisions log
 
 - Vanilla Fabric over owo-lib/Cloth Config: port-lag risk on 26.2, no help for tile rendering. (User picked A.)
