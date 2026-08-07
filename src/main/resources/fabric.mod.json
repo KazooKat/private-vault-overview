@@ -1,0 +1,30 @@
+{
+	"schemaVersion": 1,
+	"id": "private-vault-overview",
+	"version": "${version}",
+	"name": "Private Vault Overview",
+	"description": "A client-side overview of your private vaults.",
+	"authors": [
+		"TODO"
+	],
+	"contact": {
+		"homepage": "https://example.com/",
+		"sources": "https://example.com/"
+	},
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.pvo.PrivateVaultOverview"
+		],
+		"client": [
+			"com.pvo.client.PvoClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
