@@ -88,6 +88,15 @@ Edges:
 - Runtime: `runClient`, singleplayer smoke test — keybind opens gallery, + tile creates vault, edit screen works, NO DATA watermark renders.
 - Real `/pv` capture against a live plugin server: **user-verify step** — not reachable from dev environment.
 
+## Post-research amendments (2026-08-07)
+
+Live-source research (docs/superpowers/research/) corrected the design in four ways:
+
+1. **No mixins needed.** `ClientSendMessageEvents.COMMAND` (fabric-message-api-v1, unchanged in 26.2) observes every player/mod-sent command; `ScreenEvents` (fabric-screen-api-v1) covers container open/close. Both capture paths (tile click + manual typing) unify into one listener: tile click just sends the command, the same event arms capture.
+2. **Snapshot during ticks, commit on close.** Container slots are empty at screen open (contents arrive in a later packet) and the menu is torn down before the remove event fires. So: poll each screen tick, keep latest snapshot, write it to the profile when the screen is removed. Net behavior matches "snapshot on close".
+3. **Mojang names, no mappings.** MC 26.1+ ships unobfuscated; Yarn is discontinued. All API names in the plan are real jar names (`GuiGraphicsExtractor`, `ClientPacketListener.sendCommand` (no leading slash), `Minecraft.getInstance().gui.setScreen`, `KeyMappingHelper`).
+4. **Contents stored as opaque JSON.** Profile files hold vault contents as a raw JSON array (encoded via `ItemStack.OPTIONAL_CODEC` + `RegistryOps` while in-world); profile IO itself is registry-free and unit-testable. Decode happens lazily for rendering, cached, in-world only.
+
 ## Decisions log
 
 - Vanilla Fabric over owo-lib/Cloth Config: port-lag risk on 26.2, no help for tile rendering. (User picked A.)
