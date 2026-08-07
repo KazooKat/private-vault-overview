@@ -10,6 +10,7 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.LevelResource;
 
 import org.slf4j.Logger;
 
@@ -25,7 +26,7 @@ import java.util.regex.Pattern;
  * Owns the profile for wherever the player currently is: which file it lives in, when it is
  * read and written, and a cache of its decoded contents.
  *
- * <p>Profiles are per-destination -- keyed by server address, or by world name in singleplayer
+ * <p>Profiles are per-destination -- keyed by server address, or by save folder in singleplayer
  * -- so vaults configured on one server do not appear on another. Everything here runs on the
  * client thread and none of it is thread safe.
  *
@@ -106,11 +107,20 @@ public final class ProfileManager {
 			return;
 		}
 
-		if (current.wasCorrupt) {
-			// Deliberately says nothing about a backup: ProfileStore's .bak move is best effort
-			// and can fail silently, so promising the player a copy would sometimes be a lie.
-			LOGGER.warn("Vault profile {} was unreadable and has been reset", path);
-			toast("Profile was corrupt - reset");
+		if (current.backupFailed) {
+			// The file could not be parsed *and* could not be moved aside, so it is still sitting
+			// at `path`. Unreadable to us is not unrecoverable to the player -- a hand-editable
+			// JSON file is often one missing brace from working -- and saving would replace it
+			// with an empty profile. Same treatment as the unreadable-file branch above: leave
+			// currentPath null so this session works in memory and never writes.
+			LOGGER.error("Vault profile {} was unreadable and could not be backed up; "
+					+ "this session will not be saved", path);
+			currentPath = null;
+			toast("Could not back up profile - changes will not be saved");
+		} else if (current.wasCorrupt) {
+			LOGGER.warn("Vault profile {} was unreadable and has been reset; the old file is at {}.bak",
+					path, path);
+			toast("Profile was corrupt - reset, old file kept as .bak");
 		}
 	}
 
@@ -197,9 +207,16 @@ public final class ProfileManager {
 	private static String destinationKey(Minecraft client) {
 		IntegratedServer singleplayer = client.getSingleplayerServer();
 		if (singleplayer != null) {
-			String level = singleplayer.getWorldData().getLevelName();
-			if (level != null && !level.isBlank()) {
-				return "sp_" + level;
+			// The save folder, not the world's display name. Display names are not unique --
+			// make two worlds and accept the default and both are called "New World" -- and
+			// keying on one would show each of them the other's vaults. Folder names are
+			// unique by construction: the second world lands in "New World (1)".
+			//
+			// LevelResource.ROOT's id is ".", so the path comes back as "<save folder>/.";
+			// normalising drops that component and leaves the folder itself.
+			Path folder = singleplayer.getWorldPath(LevelResource.ROOT).normalize().getFileName();
+			if (folder != null && !folder.toString().isBlank()) {
+				return "sp_" + folder;
 			}
 		}
 
