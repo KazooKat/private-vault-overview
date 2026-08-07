@@ -1,5 +1,7 @@
 package com.pvo.gametest;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 
@@ -9,6 +11,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -26,6 +29,9 @@ public class PvoTestCommands implements ModInitializer {
 	/** A double chest is 54; three rows is the ordinary vault shape and enough to prove rows work. */
 	private static final int CONTAINER_SLOTS = 27;
 
+	/** One row, so an ender capture is told apart from a vault's by its slot count alone. */
+	private static final int ENDER_SLOTS = 9;
+
 	@Override
 	public void onInitialize() {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -39,6 +45,24 @@ public class PvoTestCommands implements ModInitializer {
 			// Succeeds and opens nothing. This is what leaves an arm hanging with no screen to
 			// claim, which is the state the "press E while armed" guard has to survive.
 			dispatcher.register(Commands.literal("pvtestempty").executes(context -> 1));
+
+			// The shape the mod's auto-add is written against: the profile's command base and a
+			// vault number. Registered under the real default base rather than a "pvtest" spelling
+			// so the test types the command a player would -- auto-add rebuilds the tile's command
+			// from the parsed number, and a base that only the test knows would prove less.
+			dispatcher.register(Commands.literal("pv")
+					.then(Commands.argument("number", IntegerArgumentType.integer(1))
+							.executes(context -> {
+								openTestContainer(context.getSource().getPlayerOrException());
+								return 1;
+							})));
+
+			// Stands in for the server's own ender chest command, which the pinned tile claims by
+			// alias whatever that tile is configured with.
+			dispatcher.register(Commands.literal("ec").executes(context -> {
+				openEnderContainer(context.getSource().getPlayerOrException());
+				return 1;
+			}));
 		});
 	}
 
@@ -57,5 +81,27 @@ public class PvoTestCommands implements ModInitializer {
 		player.openMenu(new SimpleMenuProvider(
 				(containerId, inventory, opener) -> ChestMenu.threeRows(containerId, inventory, container),
 				Component.literal("Test Vault")));
+	}
+
+	/**
+	 * A one-row container standing in for the ender chest.
+	 *
+	 * <p>Deliberately a different shape and a different fill from {@link #openTestContainer}: the
+	 * pinned tile's capture is asserted on its slot count and its items, so a commit that landed on
+	 * the wrong tile -- or a vault's capture that landed on the pinned one -- cannot pass by looking
+	 * like the other.
+	 *
+	 * <p>Built through the {@code ChestMenu} constructor rather than {@code oneRow}, which has no
+	 * overload taking a container of our own to fill.
+	 */
+	private static void openEnderContainer(ServerPlayer player) {
+		SimpleContainer container = new SimpleContainer(ENDER_SLOTS);
+		container.setItem(0, new ItemStack(Items.OBSIDIAN, 9));
+		container.setItem(8, new ItemStack(Items.ENDER_EYE, 4));
+
+		player.openMenu(new SimpleMenuProvider(
+				(containerId, inventory, opener) ->
+						new ChestMenu(MenuType.GENERIC_9x1, containerId, inventory, container, 1),
+				Component.literal("Test Ender")));
 	}
 }

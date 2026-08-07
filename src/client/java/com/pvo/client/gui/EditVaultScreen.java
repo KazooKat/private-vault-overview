@@ -169,7 +169,10 @@ public class EditVaultScreen extends Screen {
 		colorLabelY = y;
 		y += LABEL_H;
 		colorRowY = y;
-		EditBox colorBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Colour"));
+		// "Color", the American spelling, for the same reason every other label here reads the way
+		// it does: it is what the game around it says, and a screen that spells it the other way
+		// looks like it belongs to a different mod.
+		EditBox colorBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Color"));
 		colorBox.setMaxLength(MAX_COLOR_LEN);
 		colorBox.setValue(ColorParse.format(entry.colorArgb));
 		colorBox.setResponder(this::onColorTyped);
@@ -367,7 +370,7 @@ public class EditVaultScreen extends Screen {
 
 		g.text(font, "Name", left, nameLabelY, COL_LABEL);
 		g.text(font, "Command", left, commandLabelY, COL_LABEL);
-		g.text(font, "Colour (hex, blank = none)", left, colorLabelY, COL_LABEL);
+		g.text(font, "Color (hex, blank = none)", left, colorLabelY, COL_LABEL);
 
 		drawSwatch(g, entry);
 
