@@ -8,11 +8,13 @@ import com.pvo.client.data.VaultProfile;
 
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -21,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import org.joml.Matrix3x2fStack;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -43,6 +46,12 @@ public class GalleryScreen extends Screen {
 
 	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
 	private static final float ITEM_SCALE = 0.75f;
+
+	/**
+	 * Stack counts are drawn at half size: "64" is 12px wide at full scale, which is the whole
+	 * cell. Halved it takes six, so two digits sit in the corner without covering the item.
+	 */
+	private static final float COUNT_SCALE = 0.5f;
 
 	/**
 	 * Clickable pencil in the tile's top-right corner, shown on hover. The quick-bookmark star
@@ -72,6 +81,9 @@ public class GalleryScreen extends Screen {
 	private static final int COL_PENCIL = 0xFFCCCCCC;
 	private static final int COL_SLOT = 0xFF212121;
 	private static final int COL_PLUS = 0xFF9A9A9A;
+
+	/** White, and drawn with the font's shadow, because the digits sit on top of item sprites. */
+	private static final int COL_COUNT = 0xFFFFFFFF;
 
 	// A vault nobody has opened yet is drawn in red throughout -- background, cells and watermark
 	// alike -- so "there is nothing here to show you" reads at a glance across a full gallery
@@ -170,6 +182,8 @@ public class GalleryScreen extends Screen {
 
 		clampScroll(favorites, normals);
 
+		boolean showCounts = profile.showStackNumbers || leftShiftDown();
+
 		g.fill(0, 0, width, TITLE_BAR_H, COL_TITLE_BAR);
 		g.text(font, getTitle(), TileLayout.GAP, 6, COL_TITLE_TEXT);
 
@@ -205,7 +219,7 @@ public class GalleryScreen extends Screen {
 					continue;
 				}
 
-				ItemStack cellStack = drawVaultTile(g, r, entry, hovered, mouseX, mouseY);
+				ItemStack cellStack = drawVaultTile(g, r, entry, hovered, mouseX, mouseY, showCounts);
 
 				if (!cellStack.isEmpty()) {
 					hoveredStack = cellStack;
@@ -217,17 +231,50 @@ public class GalleryScreen extends Screen {
 		}
 
 		if (!hoveredStack.isEmpty()) {
-			g.setTooltipForNextFrame(font, hoveredStack, mouseX, mouseY);
+			g.setTooltipForNextFrame(font, countedTooltip(hoveredStack), hoveredStack.getTooltipImage(),
+					mouseX, mouseY, hoveredStack.get(DataComponents.TOOLTIP_STYLE));
 		}
+	}
+
+	/**
+	 * Is Left Shift down right now? Asked once per frame rather than once per cell: it is a native
+	 * GLFW poll, and a key cannot change state partway through drawing a frame anyway.
+	 *
+	 * <p>Left Shift specifically, not {@link Screen#hasShiftDown()} -- the gallery is a
+	 * peek-while-held gesture aimed at the left hand, and leaving Right Shift free keeps it
+	 * available to anything bound to it.
+	 */
+	private boolean leftShiftDown() {
+		// isKeyDown takes the Window itself in 26.2, not the raw GLFW handle; internally it does
+		// glfwGetKey(window.handle(), key).
+		return InputConstants.isKeyDown(minecraft.getWindow(), GLFW.GLFW_KEY_LEFT_SHIFT);
+	}
+
+	/**
+	 * The item's ordinary tooltip with its stack size appended.
+	 *
+	 * <p>Rebuilt here rather than calling the {@code (font, stack, x, y)} overload because that one
+	 * takes no extra lines. This reproduces exactly what it does -- vanilla lines, tooltip image
+	 * (so a bundle still previews), the item's tooltip style -- and adds the count, which the mini
+	 * grid has no room to show unless the player asks for it.
+	 */
+	private List<Component> countedTooltip(ItemStack stack) {
+		// Copied: getTooltipFromItem makes no promise about the returned list being mutable.
+		List<Component> lines = new ArrayList<>(Screen.getTooltipFromItem(minecraft, stack));
+
+		// A non-empty stack always holds at least one item, so this line is never "Count: 0".
+		lines.add(Component.literal("Count: " + stack.getCount()).withStyle(ChatFormatting.GRAY));
+		return lines;
 	}
 
 	/**
 	 * Draws one vault tile.
 	 *
+	 * @param showCounts whether cells should carry their stack size, decided once for the frame
 	 * @return the stack under the cursor, or {@link ItemStack#EMPTY} if the cursor is elsewhere
 	 */
 	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry, boolean hovered,
-			int mouseX, int mouseY) {
+			int mouseX, int mouseY, boolean showCounts) {
 		boolean unseen = isUnseen(entry);
 
 		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), tileBackground(unseen, hovered));
@@ -250,7 +297,7 @@ public class GalleryScreen extends Screen {
 
 		ItemStack hoveredStack = unseen
 				? drawUnseenGrid(g, r)
-				: drawContentsGrid(g, r, entry, hovered, mouseX, mouseY);
+				: drawContentsGrid(g, r, entry, hovered, mouseX, mouseY, showCounts);
 
 		if (hovered) {
 			TileLayout.Rect zone = editZone(r);
@@ -309,7 +356,7 @@ public class GalleryScreen extends Screen {
 	 * something the player cannot see.
 	 */
 	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry,
-			boolean tileHovered, int mouseX, int mouseY) {
+			boolean tileHovered, int mouseX, int mouseY, boolean showCounts) {
 		// Decoding is cached but the wrapper is not, so this runs once per tile per frame.
 		List<ItemStack> contents = ProfileManager.decodedContents(entry);
 
@@ -345,9 +392,17 @@ public class GalleryScreen extends Screen {
 			pose.pushMatrix();
 			pose.translate(cx, cy);
 			pose.scale(ITEM_SCALE, ITEM_SCALE);
-			// No itemDecorations: a stack count is illegible at 12px. The hover tooltip carries it.
+			// No itemDecorations: vanilla's decoration layer draws the count at full size, which
+			// is unreadable over a 12px cell. drawCount below is the half-scale replacement, and
+			// the hover tooltip carries the number regardless.
 			g.item(stack, 0, 0);
 			pose.popMatrix();
+
+			// After the item, so the digits land on top of the sprite rather than under it. A
+			// single item says nothing worth the pixels, so only real stacks are labelled.
+			if (showCounts && stack.getCount() > 1) {
+				drawCount(g, cx, cy, stack.getCount());
+			}
 
 			if (tileHovered && new TileLayout.Rect(cx, cy, TileLayout.CELL, TileLayout.CELL).contains(mouseX, mouseY)) {
 				hoveredStack = stack;
@@ -355,6 +410,24 @@ public class GalleryScreen extends Screen {
 		}
 
 		return hoveredStack;
+	}
+
+	/**
+	 * A cell's stack size, tucked into its bottom-right corner the way a real inventory slot wears
+	 * it. Drawn inside the caller's scissor, so a count on a half-scrolled tile clips with its cell.
+	 */
+	private void drawCount(GuiGraphicsExtractor g, int cx, int cy, int count) {
+		String text = String.valueOf(count);
+
+		Matrix3x2fStack pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1);
+		pose.scale(COUNT_SCALE, COUNT_SCALE);
+		// Offsets are pre-scale, so measuring the string at full size and stepping back by its own
+		// width and height puts its bottom-right corner exactly on the point translated to --
+		// which keeps "9" and "64" both hard against the cell corner instead of drifting apart.
+		g.text(font, text, -font.width(text), -font.lineHeight, COL_COUNT);
+		pose.popMatrix();
 	}
 
 	/** Empty cells and a diagonal watermark for a vault nobody has opened yet. */
