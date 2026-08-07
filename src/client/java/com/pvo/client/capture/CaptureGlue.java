@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.Container;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -32,12 +33,6 @@ import java.util.OptionalInt;
  */
 public final class CaptureGlue {
 	private static final Logger LOGGER = PrivateVaultOverview.LOGGER;
-
-	/**
-	 * How long a container has to have been open before an all-empty capture is believed.
-	 * One second at the normal tick rate -- see {@link #commit}.
-	 */
-	private static final int EMPTY_CAPTURE_MIN_TICKS = 20;
 
 	/** Slots per row in the layout the gallery reconstructs a captured container with. */
 	private static final int SLOTS_PER_ROW = 9;
@@ -84,6 +79,18 @@ public final class CaptureGlue {
 				return;
 			}
 
+			AbstractContainerMenu menu = containerScreen.getMenu();
+
+			// The player's own inventory is an AbstractContainerScreen too, and its crafting
+			// grid and result slots do NOT belong to the player's Inventory container -- so the
+			// filter in snapshot() lets them through as five "container" slots. Pressing E while
+			// a vault command is in flight would otherwise consume the arm and overwrite the
+			// vault with a one-row snapshot of the crafting grid. Only the player's own menus
+			// carry container id 0; every menu the server opens is numbered from one.
+			if (menu.containerId == InventoryMenu.CONTAINER_ID) {
+				return;
+			}
+
 			OptionalInt bound = controller.bind();
 			if (bound.isPresent()) {
 				session = new Session(screen, bound.getAsInt());
@@ -97,7 +104,6 @@ public final class CaptureGlue {
 			// same session so the snapshot taken before the resize is not lost.
 
 			Session active = session;
-			AbstractContainerMenu menu = containerScreen.getMenu();
 
 			ScreenEvents.afterTick(screen).register(ticked -> snapshot(client, menu, active));
 			ScreenEvents.remove(screen).register(removed -> commit(controller, active));
@@ -151,16 +157,7 @@ public final class CaptureGlue {
 			CaptureGlue.session = null;
 		}
 
-		if (session.latest.isEmpty()) {
-			return; // the contents never arrived
-		}
-
-		// An all-empty snapshot is ambiguous: it is either a vault the player emptied or a
-		// screen closed before its contents packet landed. Writing the second case over a good
-		// capture would wipe it, so an all-empty result is only believed once the screen has
-		// been open long enough that the packet must have arrived. The cost of being wrong the
-		// other way is merely that a just-emptied vault reads stale until it is opened again.
-		if (!session.sawItems && session.ticks < EMPTY_CAPTURE_MIN_TICKS) {
+		if (!CommitPolicy.shouldCommit(session.latest.size(), session.sawItems, session.ticks)) {
 			return;
 		}
 
