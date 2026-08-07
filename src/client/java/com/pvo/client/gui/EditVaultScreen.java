@@ -131,7 +131,7 @@ public class EditVaultScreen extends Screen {
 		y += LABEL_H;
 		EditBox commandBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Command"));
 		commandBox.setMaxLength(MAX_COMMAND_LEN);
-		commandBox.setValue(displayCommand(entry.command));
+		commandBox.setValue(CommandMatcher.displayForm(entry.command));
 		commandBox.setResponder(this::onCommandTyped);
 		addRenderableWidget(commandBox);
 		y += ROW_H + GAP;
@@ -186,25 +186,21 @@ public class EditVaultScreen extends Screen {
 		}
 	}
 
+	/**
+	 * Writes what was typed to the entry, one slash lighter.
+	 *
+	 * <p>{@code forSending}, never {@code normalize}: normalizing is for comparison and would
+	 * lowercase the command and collapse its spacing on the way into storage, so a vault opened by
+	 * "pv MyVault" would be stored -- and later sent -- as "pv myvault". And it is the exact
+	 * inverse of the {@code displayForm} the box was seeded with, so opening and closing this
+	 * screen without typing anything cannot change what is stored.
+	 */
 	private void onCommandTyped(String typed) {
 		VaultEntry entry = entry();
 
 		if (entry != null) {
-			// forSending, never normalize: normalizing is for comparison and would lowercase the
-			// command and collapse its spacing on the way into storage, so a vault opened by
-			// "pv MyVault" would be stored -- and later sent -- as "pv myvault".
 			entry.command = CommandMatcher.forSending(typed);
 		}
-	}
-
-	/**
-	 * The stored command as it is shown in the box: with the slash the player would type, because
-	 * a command field holding a bare {@code pv 2} reads like a mistake. Blank stays blank -- a lone
-	 * slash would look like a command and match nothing.
-	 */
-	private static String displayCommand(String stored) {
-		String bare = CommandMatcher.forSending(stored);
-		return bare.isEmpty() ? "" : "/" + bare;
 	}
 
 	private void toggleBookmark() {

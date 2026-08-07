@@ -2,7 +2,6 @@ package com.pvo.client.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.pvo.client.PvoClient;
-import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
 import com.pvo.client.data.VaultProfile;
@@ -423,9 +422,12 @@ public class GalleryScreen extends Screen {
 
 	/** Closes the gallery and sends the vault's command, so the container opens over the world. */
 	private void runVault(VaultEntry entry) {
-		// forSending, not normalize: the latter lowercases and collapses whitespace for
-		// comparison, which would put "pv myvault" on the wire for a vault called MyVault.
-		String command = CommandMatcher.forSending(entry.command);
+		// Sent exactly as stored, with no reduction of any kind. The stored form is already the
+		// wire form -- CommandMatcher.forSending ran once, when the command was typed into the
+		// editor -- and running it again here would eat a second slash, sending "set stone" for a
+		// vault whose command the player wrote as "//set stone". The trim is only for a command
+		// hand-edited into the JSON.
+		String command = entry.command == null ? "" : entry.command.trim();
 
 		onClose();
 
@@ -437,8 +439,9 @@ public class GalleryScreen extends Screen {
 		ClientPacketListener connection = minecraft.getConnection();
 
 		if (connection != null) {
-			// forSending() has stripped the one leading slash a player usually types; a
-			// deliberate second one survives, which is what servers using "//" expect.
+			// This takes the command without the chat slash, exactly as vanilla's chat screen
+			// calls it: it passes input.substring(1). So a stored "/set stone" is the right
+			// argument for what the player types as "//set stone".
 			connection.sendCommand(command);
 		}
 	}

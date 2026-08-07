@@ -40,7 +40,13 @@ public final class CommandMatcher {
 	}
 
 	/**
-	 * The command as it goes on the wire: leading slash removed, case and spacing preserved.
+	 * The command as it goes on the wire: the player's chat slash removed, case and spacing
+	 * preserved.
+	 *
+	 * <p>Run once, when the player types the command into the editor, and the result is what gets
+	 * stored -- so the stored form is already the wire form and the send path passes it through
+	 * untouched. Running this a second time at send would strip a second slash and turn a stored
+	 * {@code /set stone} into {@code set stone}, which is a different command.
 	 *
 	 * <p>Distinct from {@link #normalize} on purpose. Normalizing exists to make comparison
 	 * case and whitespace insensitive, and those same reductions are wrong on the way out:
@@ -70,6 +76,31 @@ public final class CommandMatcher {
 		}
 
 		return s;
+	}
+
+	/**
+	 * The stored command as it is shown in an editable field: what the player would type into
+	 * chat, which is exactly one slash more than what is stored.
+	 *
+	 * <p>The inverse of {@link #forSending}, and the pair is what makes an editor round trip
+	 * lossless: {@code forSending(displayForm(s))} is {@code s} for every stored command, because
+	 * storage has already trimmed it. Building the display form the other way round -- stripping
+	 * the slash off the stored value and putting one back -- looks equivalent and is not: a
+	 * command that really does begin with a slash, as WorldEdit's {@code //set} does, is stored as
+	 * {@code /set} and would come back flattened to {@code set}, silently editing the player's
+	 * command every time they opened the screen.
+	 *
+	 * @param stored the stored command, which may be null or blank
+	 * @return the command with its chat slash, never null. Nothing stored yields a bare {@code "/"}
+	 *         rather than an empty field, which shows where the command goes and still round trips
+	 *         back to nothing
+	 */
+	public static String displayForm(String stored) {
+		if (stored == null || stored.isBlank()) {
+			return "/";
+		}
+
+		return "/" + stored.trim();
 	}
 
 	/**

@@ -88,7 +88,10 @@ class CommandMatcherTest {
         assertEquals("pv   2", CommandMatcher.forSending("  pv   2  "));
     }
 
-    /** sendCommand must never receive a slash; exactly one is stripped, as normalize does. */
+    /**
+     * Exactly one slash is stripped, as normalize does -- the player's chat slash. A second one
+     * belongs to the command itself and stays.
+     */
     @Test void forSendingStripsOneLeadingSlashAndTrims() {
         assertEquals("pv 2", CommandMatcher.forSending("/pv 2"));
         assertEquals("pv 2", CommandMatcher.forSending("  /  pv 2  "));
@@ -117,6 +120,46 @@ class CommandMatcherTest {
         String wire = CommandMatcher.forSending(p.byId(1).command);
         assertEquals("PV  MyVault", wire);
         assertEquals(OptionalInt.of(1), CommandMatcher.match(wire, p));
+    }
+
+    /**
+     * The editor round trip must not lose a slash. Storage strips exactly one and the display form
+     * puts exactly one back, so a command that genuinely begins with a slash survives being opened
+     * and closed unchanged. Building the display form by stripping and re-adding instead would
+     * flatten "/set stone" to "set stone" every time the editor was opened.
+     */
+    @Test void displayFormRoundTripsThroughForSending() {
+        for (String stored : new String[] {"pv 2", "/set stone", "PV  MyVault"}) {
+            assertEquals(stored, CommandMatcher.forSending(CommandMatcher.displayForm(stored)));
+        }
+    }
+
+    /** What the player types for a WorldEdit-style command, and what that leaves in storage. */
+    @Test void doubleSlashCommandsKeepTheirSecondSlash() {
+        assertEquals("/set stone", CommandMatcher.forSending("//set stone"));
+        assertEquals("//set stone", CommandMatcher.displayForm("/set stone"));
+    }
+
+    /** Nothing stored shows the slash the player is about to type after, not an empty field. */
+    @Test void displayFormOfNothingIsABareSlash() {
+        assertEquals("/", CommandMatcher.displayForm(null));
+        assertEquals("/", CommandMatcher.displayForm(""));
+        assertEquals("/", CommandMatcher.displayForm("   "));
+        // And that bare slash round trips back to nothing, not to a command named "".
+        assertEquals("", CommandMatcher.forSending(CommandMatcher.displayForm(null)));
+    }
+
+    /**
+     * The stored form is the wire form: the gallery sends it verbatim rather than reducing it
+     * again, and what it sends still has to arm its own capture when the send event brings it back.
+     */
+    @Test void theStoredFormIsSentVerbatimAndStillMatches() {
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+        p.byId(1).command = CommandMatcher.forSending("//set stone");
+
+        assertEquals("/set stone", p.byId(1).command);
+        assertEquals(OptionalInt.of(1), CommandMatcher.match(p.byId(1).command, p));
     }
 
     private static OptionalInt toOpt(OptionalInt o) { return o; }
