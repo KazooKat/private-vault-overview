@@ -45,7 +45,8 @@ public final class CommandMatcher {
 	 * match in entry order wins.
 	 *
 	 * @param sentCommand the command as delivered by the send event: no leading slash,
-	 *                    not yet normalized
+	 *                    not yet normalized. A leading slash is tolerated if present,
+	 *                    so callers need not strip one defensively.
 	 * @return the matching entry's id, or empty if no entry matches
 	 */
 	public static OptionalInt match(String sentCommand, VaultProfile profile) {
