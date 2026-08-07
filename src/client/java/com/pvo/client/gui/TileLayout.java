@@ -117,16 +117,22 @@ public final class TileLayout {
 	 * "before the first tile", {@code placed.size()} for "after the last". Callers turn it into the
 	 * id to land in front of, which is what {@code VaultProfile.moveBefore} takes.
 	 *
-	 * <p>The rule is the nearest tile by centre distance, then which half of it the cursor is on.
-	 * Doing it that way rather than by hit-testing rectangles means a cursor in the gap between two
-	 * tiles -- or below the row, or off the end of it -- still has an answer, and that answer is the
+	 * <p>The rule is <em>row first, then column</em>: pick the row the cursor is in (the nearest one
+	 * when it is in the gap between two), then within that row alone take the nearest tile by centre
+	 * and the half of it the cursor is on. Working within one row means a cursor in the gap between
+	 * two tiles -- or off the right-hand end of a row -- still has an answer, and that answer is the
 	 * same from either side of the gap: past A's centre and before B's centre are the same slot.
-	 * Two tiles equally near resolve to the earlier one, so the answer never depends on iteration
-	 * luck.
+	 * Two tiles equally near resolve to the earlier one, so nothing depends on iteration luck.
 	 *
-	 * <p>One exception to nearest-centre: a cursor below every row is the end slot. Nearest-centre
-	 * alone would answer a drop under the left-hand column with "before the first tile", which is
-	 * the opposite of what letting go past the bottom of the section means.
+	 * <p>The row has to be resolved first rather than just taking the nearest centre outright.
+	 * Straight-line distance across the whole list gets the commonest drop of all wrong: beside a
+	 * short last row -- three columns, a fourth tile alone underneath -- a tile in the row
+	 * <em>above</em> is nearer as the crow flies from about 45px past that tile's right edge, so
+	 * "drop it on the end" would land in the middle of the row above instead.
+	 *
+	 * <p>One rule sits outside the row logic: a cursor below every row is the end slot. Nearest-row
+	 * would answer a drop under the left-hand column with "before the last row's first tile", and
+	 * letting go past the bottom of a section means the end of it.
 	 */
 	public static int insertionIndex(List<Placed> placed, double mx, double my) {
 		if (placed.isEmpty()) {
@@ -143,16 +149,22 @@ public final class TileLayout {
 			return placed.size();
 		}
 
-		int nearest = 0;
+		int rowStart = nearestRowStart(placed, my);
+		int rowEnd = rowStart;
+
+		while (rowEnd + 1 < placed.size()
+				&& placed.get(rowEnd + 1).rect().y() == placed.get(rowStart).rect().y()) {
+			rowEnd++;
+		}
+
+		int nearest = rowStart;
 		double nearestDistance = Double.MAX_VALUE;
 
-		for (int i = 0; i < placed.size(); i++) {
+		// Horizontal distance alone: every tile in a row shares a y, so the vertical term would be
+		// the same constant for all of them.
+		for (int i = rowStart; i <= rowEnd; i++) {
 			Rect r = placed.get(i).rect();
-			double dx = mx - (r.x() + r.w() / 2.0);
-			double dy = my - (r.y() + r.h() / 2.0);
-			// Squared: comparing distances never needs the square root, and skipping it keeps this
-			// exact for the integer coordinates every rect here actually holds.
-			double distance = dx * dx + dy * dy;
+			double distance = Math.abs(mx - (r.x() + r.w() / 2.0));
 
 			if (distance < nearestDistance) {
 				nearestDistance = distance;
@@ -162,6 +174,39 @@ public final class TileLayout {
 
 		Rect r = placed.get(nearest).rect();
 		return mx < r.x() + r.w() / 2.0 ? nearest : nearest + 1;
+	}
+
+	/**
+	 * The index of the first tile of the row {@code my} falls in, or of the nearest row when it
+	 * falls in the gap between two.
+	 *
+	 * <p>A row is a run of tiles sharing a y, which is what {@link #placeRow} emits and what
+	 * filtering one section out of a {@link #layout} preserves. Rows within a section cannot
+	 * overlap, so at most one contains {@code my}; ties in the gap go to the upper row, which is
+	 * the same first-wins rule the tile scan uses.
+	 */
+	private static int nearestRowStart(List<Placed> placed, double my) {
+		int best = 0;
+		double bestDistance = Double.MAX_VALUE;
+		int i = 0;
+
+		while (i < placed.size()) {
+			Rect r = placed.get(i).rect();
+			double distance = my < r.y() ? r.y() - my : Math.max(0, my - (r.y() + r.h()));
+
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = i;
+			}
+
+			int y = r.y();
+
+			while (i < placed.size() && placed.get(i).rect().y() == y) {
+				i++;
+			}
+		}
+
+		return best;
 	}
 
 	/**

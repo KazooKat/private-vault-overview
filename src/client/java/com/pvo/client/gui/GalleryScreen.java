@@ -210,10 +210,12 @@ public class GalleryScreen extends Screen {
 	/**
 	 * Flips the sort mode and saves.
 	 *
-	 * <p>Through {@code setCustomSort} rather than by assigning the field: turning custom sorting
-	 * on is what stamps an order onto a profile written before sort indices existed, and a bare
-	 * assignment here would leave the first drag with every tile at position 0 and nothing to
-	 * insert between. The same call backs the Settings screen's toggle.
+	 * <p>Through {@code setCustomSort} rather than by assigning the field: turning custom sorting on
+	 * is what writes a real order onto a profile from before sort indices existed, so that the file
+	 * records the arrangement instead of leaving it implied by an id tie-break. Dragging would work
+	 * either way -- see that method -- but only one of the two toggles doing it would mean the
+	 * profile came out differently depending on which one the player used. The Settings screen's
+	 * toggle goes through the same call.
 	 *
 	 * <p>Relabelled from what the profile ended up holding rather than from the value just written,
 	 * so the button can only say what is actually in force.
@@ -412,24 +414,22 @@ public class GalleryScreen extends Screen {
 	/**
 	 * The bar showing where the carried tile would land, in the gap it would land in.
 	 *
-	 * <p>Drawn only when the cursor is in the dragged tile's own section, which is exactly when
-	 * releasing would move anything: {@link #drop} gates on the same two tests, so the marker
-	 * cannot promise a move that the release then declines to make.
+	 * <p>Drawn from {@link #slotAt}, the same call {@link #drop} makes, so the marker cannot
+	 * promise a move that the release then declines. Not drawn at all when that returns null.
 	 */
 	private void drawInsertionBar(GuiGraphicsExtractor g, VaultEntry dragged) {
-		List<TileLayout.Placed> section = sectionTiles(dragged.bookmarked);
+		Slot slot = slotAt(dragged, dragX, dragY);
 
-		if (section.isEmpty() || overFavorites(dragY) != dragged.bookmarked) {
+		if (slot == null) {
 			return;
 		}
 
-		int index = TileLayout.insertionIndex(section, dragX, dragY - TITLE_BAR_H);
-		boolean atEnd = index == section.size();
-		TileLayout.Rect r = onScreen(section.get(atEnd ? section.size() - 1 : index).rect());
+		// The end slot has no tile of its own, so it is drawn off the back of the last one.
+		TileLayout.Rect r = onScreen(slot.section().get(slot.atEnd() ? slot.index() - 1 : slot.index()).rect());
 
 		// Centred in the gap either before that tile or after the last one, so the bar reads as
 		// "between these two" rather than as an outline on one of them.
-		int x = (atEnd ? r.x() + r.w() : r.x() - TileLayout.GAP) + TileLayout.GAP / 2 - INSERT_BAR_W / 2;
+		int x = (slot.atEnd() ? r.x() + r.w() : r.x() - TileLayout.GAP) + TileLayout.GAP / 2 - INSERT_BAR_W / 2;
 		g.fill(x, r.y(), x + INSERT_BAR_W, r.y() + r.h(), COL_INSERT_BAR);
 	}
 
@@ -873,13 +873,48 @@ public class GalleryScreen extends Screen {
 		dragging = false;
 	}
 
+	/** One section's laid-out tiles, and the slot within them a release would land in. */
+	private record Slot(List<TileLayout.Placed> section, int index) {
+		/** Past the last tile. There is no tile at this index -- callers read it as "the end". */
+		boolean atEnd() {
+			return index == section.size();
+		}
+	}
+
 	/**
-	 * Lands a dragged tile in the slot under the cursor.
+	 * Where releasing at {@code (mx, my)} would land the carried tile, or null when releasing
+	 * there would do nothing.
 	 *
-	 * <p>Within its own section only. A bookmarked vault dropped among the normal ones is not a
-	 * request to un-bookmark it -- the star is how that is asked -- so a cross-section drop does
-	 * nothing at all, and the insertion bar stops being drawn as soon as the cursor crosses the
-	 * boundary so that the refusal is visible before the button is released.
+	 * <p>Both the insertion bar and the drop go through here, so what the player is shown and what
+	 * they get are the same decision rather than two copies of it that could drift.
+	 *
+	 * <p>Nothing lands within the title bar. The tiles are scissored to below it, so there is no
+	 * gap up there to drop between -- and without this the band test would read the bar as being
+	 * above the "Vaults" heading and quietly reorder a <em>bookmarked</em> tile on release. A
+	 * normal tile already fell out of that same test; this makes the two agree.
+	 *
+	 * <p>Within the dragged tile's own section only. A bookmarked vault dropped among the normal
+	 * ones is not a request to un-bookmark it -- the star is how that is asked -- so a
+	 * cross-section drop returns null, and the bar stops being drawn the moment the cursor crosses
+	 * the boundary, which puts the refusal on screen before the button comes up.
+	 */
+	private Slot slotAt(VaultEntry dragged, double mx, double my) {
+		if (my < TITLE_BAR_H) {
+			return null;
+		}
+
+		List<TileLayout.Placed> section = sectionTiles(dragged.bookmarked);
+
+		if (section.isEmpty() || overFavorites(my) != dragged.bookmarked) {
+			return null;
+		}
+
+		return new Slot(section, TileLayout.insertionIndex(section, mx, my - TITLE_BAR_H));
+	}
+
+	/**
+	 * Lands a dragged tile in the slot under the cursor, or leaves everything alone when there is
+	 * no slot there; see {@link #slotAt}.
 	 *
 	 * <p>The end slot is passed on as {@link #DROP_AT_END}, which moves the vault to the end of
 	 * the profile's whole order rather than of its section. For the normal section those are the
@@ -888,14 +923,13 @@ public class GalleryScreen extends Screen {
 	 * an ordering nobody sees while it stays bookmarked.
 	 */
 	private void drop(VaultEntry entry, double mx, double my) {
-		List<TileLayout.Placed> section = sectionTiles(entry.bookmarked);
+		Slot slot = slotAt(entry, mx, my);
 
-		if (section.isEmpty() || overFavorites(my) != entry.bookmarked) {
+		if (slot == null) {
 			return;
 		}
 
-		int index = TileLayout.insertionIndex(section, mx, my - TITLE_BAR_H);
-		int targetId = index < section.size() ? section.get(index).entryId() : DROP_AT_END;
+		int targetId = slot.atEnd() ? DROP_AT_END : slot.section().get(slot.index()).entryId();
 
 		ProfileManager.current().moveBefore(entry.id, targetId);
 		ProfileManager.saveCurrent();

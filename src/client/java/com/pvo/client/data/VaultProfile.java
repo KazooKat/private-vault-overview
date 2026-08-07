@@ -229,12 +229,17 @@ public class VaultProfile {
 	 * Turns custom sorting on or off, stamping an order onto the entries when it goes on and they
 	 * do not already carry one.
 	 *
-	 * <p>This is the only supported way to write {@link #customSort}, and the reason is the legacy
-	 * profile: written before {@link VaultEntry#sortIndex} existed, every entry reads back 0. That
-	 * displays correctly -- the tie-break sorts it by id -- but it is not an order anything can be
-	 * inserted into, because "before the third tile" and "before the first" are the same position.
-	 * Stamping 0..n-1 at the moment the mode is switched on, in the order the player was looking at
-	 * a frame earlier, gives the first drag something to insert between.
+	 * <p>To be clear about what this is <em>not</em> for: an all-zero profile is already draggable.
+	 * {@link #orderedIds} breaks the ties by id, {@code TileLayout.insertionIndex} works off the
+	 * resulting rectangles, and {@link #moveBefore} renumbers on its own, so the first drop would
+	 * sort itself out. Nothing depends on this having run.
+	 *
+	 * <p>What it buys is that the file says what the order is. A wall of zeroes only means "id
+	 * order" via a tie-break in code; 0..n-1 states the arrangement outright, which is what anyone
+	 * reading or hand-editing the JSON sees, and it is the point at which the order stops being a
+	 * default and starts being the player's. Doing it on enable rather than on the first drag also
+	 * means the two are the same thing -- a player who turns the mode on and reorders nothing still
+	 * has their order recorded.
 	 *
 	 * <p>"Do not already carry one" is measured as distinctness, not as "equals 0..n-1": distinct
 	 * indices are an order, gaps and all, and overwriting them would throw away an arrangement the

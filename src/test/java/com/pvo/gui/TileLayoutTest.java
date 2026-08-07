@@ -145,6 +145,13 @@ class TileLayoutTest {
     /** Wide enough for six columns, so any of these fits on one row. */
     private static final int WIDE = 800;
 
+    /**
+     * Exactly three columns: the narrowest width {@link TileLayout#columns} answers 3 for, which is
+     * the margin before the first tile plus three whole pitches. Four tiles across this leaves one
+     * alone on a second row, which is the geometry the end-slot cases need.
+     */
+    private static final int THREE_COLS = TileLayout.GAP + 3 * (TileLayout.TILE_W + TileLayout.GAP);
+
     /** The first {@code n} normal tiles of a real layout, with the trailing "+" tile dropped. */
     private static List<TileLayout.Placed> oneRow(int n) {
         var ids = IntStream.rangeClosed(1, n).boxed().toList();
@@ -212,6 +219,51 @@ class TileLayoutTest {
 
         assertEquals(3, TileLayout.insertionIndex(row, 10, bottom));
         assertEquals(3, TileLayout.insertionIndex(row, 10, bottom + 200));
+    }
+
+    /**
+     * A cursor level with a short last row, off to its right, is the end slot -- the ordinary
+     * "drop it on the end" gesture.
+     *
+     * <p>Nearest-centre across the whole list gets this wrong, and not marginally: with three
+     * columns and a fourth tile alone on row two, a row-one tile is closer as the crow flies from
+     * about 45px past the last tile's right edge onwards, so the drop lands in the middle of row
+     * one. Neither of the other two-row cases here catches it -- one sweeps a single row, and the
+     * other's last row is full, which leaves no empty space beside it to release over.
+     */
+    @Test void insertionRightOfAPartialLastRowIsTheEndSlot() {
+        int threeCols = THREE_COLS;
+        assertEquals(3, TileLayout.columns(threeCols), "this case needs exactly three columns");
+
+        var tiles = TileLayout.layout(List.of(), List.of(1, 2, 3, 4), threeCols, 0).subList(0, 4);
+        var last = tiles.get(3);
+        assertTrue(last.rect().y() > tiles.get(2).rect().y(), "expected id 4 alone on a second row");
+
+        double y = centerY(last);
+        int rightEdge = last.rect().x() + last.rect().w();
+
+        assertEquals(4, TileLayout.insertionIndex(tiles, rightEdge + 4, y), "just past the last tile");
+        assertEquals(4, TileLayout.insertionIndex(tiles, 200, y), "in the empty half of the last row");
+        assertEquals(4, TileLayout.insertionIndex(tiles, threeCols - 1, y), "far right of the last row");
+    }
+
+    /**
+     * A cursor between two rows belongs to the nearer row, not to the nearest centre. The gap is
+     * only {@link TileLayout#GAP} tall, so this is the width of the band in which a drop flips
+     * from one row's slots to the next's.
+     */
+    @Test void insertionInTheRowGapBelongsToTheNearerRow() {
+        int threeCols = THREE_COLS;
+        var tiles = TileLayout.layout(List.of(), List.of(1, 2, 3, 4), threeCols, 0).subList(0, 4);
+
+        int firstRowBottom = tiles.get(0).rect().y() + tiles.get(0).rect().h();
+        int secondRowTop = tiles.get(3).rect().y();
+        assertTrue(secondRowTop > firstRowBottom, "expected a gap between the rows");
+
+        // Hard against row one: the slot beside the middle tile of that row.
+        assertEquals(1, TileLayout.insertionIndex(tiles, 200, firstRowBottom));
+        // Hard against row two, whose only tile is far to the left, so this is its end slot.
+        assertEquals(4, TileLayout.insertionIndex(tiles, 200, secondRowTop - 1));
     }
 
     /** Two rows: the near row wins, so a drop on row two cannot land at the front of row one. */

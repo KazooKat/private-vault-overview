@@ -88,11 +88,11 @@ public class SettingsScreen extends Screen {
 				v -> ProfileManager.current().showStackNumbers = v));
 		y += ROW_H + GAP;
 
-		// Through setCustomSort, not a bare field write: turning custom sorting on is what stamps
-		// an order onto a profile written before sort indices existed. Assigning the field here
-		// would leave that profile with every tile at position 0 -- an order nothing can be
-		// dragged into -- while the gallery's own toggle, which does call it, worked fine. Two
-		// toggles, one seam.
+		// Through setCustomSort, not a bare field write: turning custom sorting on is what writes a
+		// real order onto a profile from before sort indices existed. Assigning the field here
+		// would leave that profile's indices all at 0 -- still draggable, but an arrangement the
+		// file only implies rather than states -- while the gallery's own toggle, which does call
+		// it, recorded one. Two toggles, one seam, one outcome.
 		addRenderableWidget(toggle("Custom sort", y,
 				() -> ProfileManager.current().customSort,
 				v -> ProfileManager.current().setCustomSort(v)));
