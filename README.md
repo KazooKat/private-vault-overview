@@ -18,17 +18,188 @@ nothing here works by asking it questions.
 Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebindable under
 **Options → Controls → Private Vault Overview**. The same key, or <kbd>Esc</kbd>, closes it.
 
-- **"+"** creates a vault. New vaults are named `Vault N` and given the command `/pv N`.
+- **"+"** creates a vault. It is named `Vault N` and given the command `/pv N`, where `N` is the
+  lowest vault number no tile already opens — so deleting the tile for vault 3 and then adding one
+  gets vault 3 back, rather than a number nothing on the server answers to. (`pv` is a setting; see
+  [Settings](#settings).)
 - **Clicking a tile** sends that vault's command, which is how you open the vault — and how the mod
   gets a look inside it.
-- **The pencil** in a tile's top-right corner opens the editor: name, command, icon, bookmark, and a
-  two-click delete.
+- **The pencil** in a tile's top-right corner opens the editor: name, command, icon, color, bookmark,
+  and a two-click delete.
+- **The star** beside it bookmarks a vault without opening the editor at all.
 - **Bookmarked** vaults are pulled into a **★ Bookmarked** section at the top.
-- A vault nobody has opened yet shows a **NO DATA** watermark instead of a grid.
+- A vault nobody has opened yet is drawn in red, its cells empty, with a **NO DATA** watermark across them.
+- **Hovering a cell** names the item and tells you how many of it there are.
 
 ![A vault that has never been opened](docs/screenshots/gallery-nodata.png)
 
-### Commands, and the leading slash
+The title bar holds three things: the search box on the left, and the sort toggle and **Settings**
+on the right.
+
+## Colors
+
+Each vault takes a color of its own, typed into the editor as `#RRGGBB`. It tints that vault's
+border and its name, which is what makes one tile findable in a gallery of forty.
+
+![A vault with a color set](docs/screenshots/gallery-color.png)
+
+The square beside the field previews the color **actually stored**, not what is in the box — so a
+half-typed `#33` shows an empty square rather than a color that is not there. Anything that is not a
+whole six-digit hex value means no color, and clearing the field clears it. Pure black is a real
+choice: `#000000` is stored as a color, and the tile's name really does go black, which the preview
+square will show you before you commit to it.
+
+The hover highlight still wins over whatever you pick, so a color can never cost you the feedback
+that tells you which tile you are about to click.
+
+## Stack counts
+
+Turn on **Stack numbers** and every cell holding more than one item wears its count in the corner.
+
+![The gallery with stack counts turned on](docs/screenshots/gallery-counts.png)
+
+With the setting off, holding <kbd>Left Shift</kbd> shows them for as long as you hold it — the
+setting is the permanent answer, the key is the glance. (Left Shift specifically, so anything you
+have bound to Right Shift keeps working.)
+
+Either way, the hover tooltip carries the exact count regardless.
+
+## Searching
+
+Type into the search box and every cell that matches is outlined in gold; everything else is dimmed.
+
+![Searching the gallery for "diamond"](docs/screenshots/gallery-search.png)
+
+A query matches an item's registry path (`diamond_ore`) or its display name (`Diamond Ore`), case
+insensitively, so both "diamond" and "Ore" find the same cell. Nothing is hidden and no tile is
+removed — the gallery you know stays where it is and the answer is highlighted in place.
+
+Vaults nobody has opened are left alone: there is nothing in them to match, and dimming a tile that
+already says NO DATA would only say it twice.
+
+Two keys behave specially **while the box has focus**, both deliberately:
+
+- The key that opens the gallery types into the box instead of closing it. Its default is the grave
+  key, which is a printable character, so without this rule searching for a word containing it would
+  shut the screen.
+- <kbd>Esc</kbd> clears the search and steps out of the box. A second press closes the gallery.
+
+Left-clicking anywhere in the gallery below the title bar also steps out of the box.
+
+## Sorting, and dragging tiles into an order
+
+The **Sort:** button in the title bar switches between the two orders:
+
+- **Sort: Numeric** — by vault number, which is what the gallery has always done.
+- **Sort: Custom** — the order you arranged, and tiles can be dragged.
+
+In custom mode, press a tile and drag it. A translucent copy follows the cursor and a gold bar shows
+the gap it would land in; let go and it lands there. A press that does not move is still a click, so
+dragging costs you nothing when you meant to open the vault.
+
+![A tile mid-drag, with the ghost and the gold insertion bar](docs/screenshots/gallery-drag.png)
+
+![The same tiles after the drop](docs/screenshots/gallery-custom-sort.png)
+
+Tiles only reorder **within their own section** — a bookmarked vault dropped among the unbookmarked
+ones is not a request to un-bookmark it, and the gold bar simply stops being drawn once the cursor
+crosses the boundary, so the refusal is on screen before you let go. Use the star for that.
+
+Turning custom sorting on records the order the gallery was already showing, so the tiles never jump
+at the moment you switch. Turning it off and on again keeps an arrangement you made rather than
+flattening it back to numeric.
+
+## The ender chest
+
+Every server has an ender chest whether or not it sells vaults, so it gets a pinned tile of its own,
+in its own section above everything else — including your bookmarks.
+
+![The pinned ender chest section](docs/screenshots/gallery-ender.png)
+
+It works like any other tile: click it to open the ender chest, and what you saw is drawn in it
+afterwards. Its name, command and icon are editable. It has no star and no Delete — and no Bookmark
+button in its editor either: it is pinned above every section already, and it is not one of your
+vaults to remove.
+
+It answers to **`/ec` and `/enderchest`** as fixed aliases however you type them, *and* to whatever
+command you point it at. So a server that calls it something else is one edit away, the aliases keep
+working alongside that edit, and clicking the tile — which sends its configured command — captures
+just as typing does.
+
+**Where that collides:** a vault of your own configured with the command `ec` wins outright. You
+said what `ec` means on that server, and a built-in alias must not overrule you — so typing `/ec`
+captures into *that vault*, not the pinned tile. And if the pinned tile is still on its default `ec`,
+clicking it sends the same string and lands in that vault too. It is a misconfiguration rather than a
+feature, but it is the safe direction to resolve it in, and worth knowing about if a capture ever
+turns up somewhere surprising.
+
+Turning **Ender chest tile** off in settings does not merely hide it: the mod stops claiming `/ec`
+as one of its commands at all. Recording the contents of a container you have said you do not want
+to see is not something a display setting should still be doing.
+
+## Settings
+
+**Settings**, top right of the gallery.
+
+![The settings screen](docs/screenshots/settings-screen.png)
+
+Everything here is **per profile**, which means per server: a server whose command is `/vault` does
+not make another server's `/pv` wrong.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Vault command base** | `pv` | The first word new vaults are given. Blank falls back to `pv`. Only *new* commands are built from it — changing it leaves your existing tiles alone. |
+| **Auto-naming** | Off | Rename a vault to its container's own title every time one is captured. |
+| **Stack numbers** | Off | Draw stack sizes in the mini cells. |
+| **Custom sort** | Off | The same switch as the title bar's **Sort:** button. |
+| **Auto-add typed vaults** | On | Make a tile for a vault command you typed that has none. |
+| **Ender chest tile** | On | Show the pinned ender chest section, and claim `/ec` for it. |
+| **Tile size** | Small | How big the tiles are drawn: **Small**, **Medium** or **Large**. |
+
+Every change is written as you make it and saved on the way out, so <kbd>Esc</kbd> saves exactly as
+**Done** does — there is nothing to discard.
+
+### Auto-naming overwrites the name you had
+
+This one is worth being explicit about, because it is not a merge. With the setting on, **every**
+accepted capture replaces the vault's display name with the container's title, whatever you had
+called it. The point of the setting is that the server knows what a vault is called better than
+`Vault 4` does, and a vault auto-added from a typed command has no name worth keeping.
+
+The alternative — renaming only names that "look automatic" — would silently stop working the first
+time a server titled a container `Vault 4` itself, which is a worse failure than an honest one. If
+you want your own names, leave it off. A capture that was not accepted renames nothing, and a title
+longer than 48 characters is cut to that.
+
+### Tile size
+
+Small (the size the gallery shipped with), Medium and Large, cycled by clicking the button.
+
+![The gallery at the large tile size](docs/screenshots/gallery-large.png)
+
+Only the mini grid scales — the header band, the paddings and the star and pencil targets stay the
+size they were, since they are drawing a 16px icon, a line of text and two things you have to hit
+with a mouse. Larger tiles mean fewer of them across the window, which is the setting doing its job.
+
+## Auto-add: typing a vault command you have no tile for
+
+You should not have to configure a vault twice. You have already told the server which vault you
+want by typing `/pv 7`; if no tile matches that, the command still says everything a tile needs.
+
+![A tile made by typing its command](docs/screenshots/gallery-autoadd.png)
+
+So one gets made, named `Vault 7`, **and armed** — the visit that created the tile is the visit that
+fills it in, rather than one you have to make twice.
+
+Only commands of exactly the configured shape qualify: the base word, a space, and a plain positive
+number. Nothing is added for `pv 7 give`, `pvx 7`, `pv`, `pv 0`, `pv -3`, `pv 1.5` or `pv 007` —
+this rule runs on commands the mod does *not* recognise, so a loose one would invent vaults out of
+other mods' commands.
+
+Turn **Auto-add typed vaults** off if you have curated your gallery and do not want it growing a
+tile every time you poke at a vault you left out on purpose.
+
+## Commands, and the leading slash
 
 The editor's command field shows the command **as you would type it into chat**, including the
 leading slash. What gets stored is one slash shorter — the form that actually goes on the wire, which
@@ -78,13 +249,18 @@ precisely because two worlds can share a name but never a folder: a second `New 
 `New World (1)` and gets `sp_New_World__1_.json`. Vaults configured on one server therefore never
 show up on another.
 
+The settings above live in the same file, beside the vaults they apply to. The ender chest tile is a
+key of its own rather than one of the entries — which is what keeps it out of everything that walks
+that list, and why nothing has to special-case it to leave it alone.
+
 Writes go to a temporary file and are moved into place. A profile that cannot be parsed is moved
 aside as `.bak` when possible; if that backup cannot be made, the mod refuses to save over the file
 at all for the rest of the session and says so, since a file it could not parse may still be one
 missing brace away from everything you had.
 
 Each profile carries a `formatVersion`; this release writes version 1, and a file without the field
-is read as version 1.
+is read as version 1. Every setting added since has a default that an absent key produces, so a
+profile written by an older build loads with no conversion step.
 
 ## Building
 
@@ -92,27 +268,31 @@ is read as version 1.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.0.0.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.1.0.jar`. Java 25 is required.
 
 ## Testing
 
 ```
-gradlew test                # 62 unit tests, no game required
+gradlew test                # 181 unit tests, no game required
 gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
 `runClientGameTest` launches an actual Minecraft client, creates a world, and clicks through the
-gallery, the editor, the icon picker, a full container capture, the delete flow and a quit-and-rejoin
-that proves the profile is read back off disk. Screenshots go to
-`build/run/clientGameTest/screenshots`; the set in [`docs/screenshots/`](docs/screenshots) is a copy
-of one such run, kept so the rendering can be reviewed without running the game.
+gallery, the editor, the icon picker, a full container capture, the delete flow and a
+quit-and-rejoin that proves the profile is read back off disk. It also drives every v1.1 feature at
+runtime: a vault auto-added from a typed command, the settings screen, auto-naming, per-vault
+colors, stack counts, the search box, a scrolled press-move-release drag that reorders tiles, the
+pinned ender chest, and the tile size setting with a click landing at the size it chose. Screenshots
+go to `build/run/clientGameTest/screenshots`; the set in
+[`docs/screenshots/`](docs/screenshots) is a copy of one such run, kept so the rendering can be
+reviewed without running the game.
 
 It is deliberately **not** wired into `gradlew build`, which never opens a window.
 
-The test registers two throwaway server commands, `/pvtest` and `/pvtestempty`, to stand in for a
-vault plugin. They live in the `gametest` source set, whose output is on the classpath of
-`runClientGameTest` **and nothing else** — not `runClient`, not `runServer`, and not the published
-jar. Nothing about them ships.
+The test registers four throwaway server commands — `/pvtest`, `/pvtestempty`, `/pv <n>` and `/ec` —
+to stand in for a vault plugin. They live in the `gametest` source set, whose output is on the
+classpath of `runClientGameTest` **and nothing else** — not `runClient`, not `runServer`, and not
+the published jar. Nothing about them ships.
 
 ## Known limitations
 
@@ -133,12 +313,16 @@ jar. Nothing about them ships.
   container, or you leave your inventory open through the window, the capture is quietly abandoned
   and the tile keeps its previous contents.
 - **Deep containers are drawn truncated.** A tile's mini grid is six rows; anything taller is stored
-  in full but only the first six rows are drawn.
+  in full but only the first six rows are drawn, at every tile size.
+- **The hold-<kbd>Left Shift</kbd> count override is not covered by the automated test.** It reads
+  the key straight from GLFW, which the test harness's synthetic key events cannot reach, so that
+  one gesture is confirmed by hand rather than by the suite.
 - **Stored contents are not portable across Minecraft versions.** Captured stacks are written in the
   item format of the version that captured them, so a profile carried to a game version that no
   longer understands them decodes those slots as "Unknown item" barriers. It is cosmetic and it
   heals itself: the next time you open that vault, the capture is rewritten in the current format.
-  Names, commands, icons and bookmarks are plain strings and are unaffected either way.
+  Names, commands, icons, colors and bookmarks are plain strings and numbers, and are unaffected
+  either way.
 
 ## License
 

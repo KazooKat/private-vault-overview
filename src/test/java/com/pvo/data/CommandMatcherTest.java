@@ -162,5 +162,81 @@ class CommandMatcherTest {
         assertEquals(OptionalInt.of(1), CommandMatcher.match(p.byId(1).command, p));
     }
 
+    // ------------------------------------------------------------------ ender chest
+
+    /** The fixed aliases, reduced the way every send is: case, slash and spacing insensitive. */
+    @Test void matchWithEnderRecognisesTheFixedAliases() {
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+
+        assertEquals(OptionalInt.of(VaultProfile.ENDER_ID), CommandMatcher.matchWithEnder("ec", p));
+        assertEquals(OptionalInt.of(VaultProfile.ENDER_ID), CommandMatcher.matchWithEnder("/EC", p));
+        assertEquals(OptionalInt.of(VaultProfile.ENDER_ID), CommandMatcher.matchWithEnder("  enderchest ", p));
+        assertEquals(OptionalInt.of(1), CommandMatcher.matchWithEnder("pv 1", p), "ordinary vaults still match");
+        assertTrue(CommandMatcher.matchWithEnder("ec 2", p).isEmpty(), "no prefix matching here either");
+    }
+
+    /** Whatever the player configured the tile with opens it too. */
+    @Test void matchWithEnderRecognisesTheConfiguredCommand() {
+        VaultProfile p = new VaultProfile();
+        p.enderChestEntry().command = "pv ender";
+
+        assertEquals(OptionalInt.of(VaultProfile.ENDER_ID), CommandMatcher.matchWithEnder("/PV  Ender", p));
+        assertEquals(OptionalInt.of(VaultProfile.ENDER_ID), CommandMatcher.matchWithEnder("ec", p),
+                "the fixed aliases stay live alongside it");
+    }
+
+    /**
+     * A vault the player gave the command "ec" is what "ec" means on that server. The fixed aliases
+     * are a convenience for the tile nobody configured, and must not overrule one that was.
+     */
+    @Test void aConfiguredVaultWinsOverTheEnderAliases() {
+        VaultProfile p = new VaultProfile();
+        p.createNext().command = "ec";
+
+        assertEquals(OptionalInt.of(1), CommandMatcher.matchWithEnder("ec", p));
+    }
+
+    /** Turned off, the tile is not drawn and its commands are not ours to claim. */
+    @Test void matchWithEnderIgnoresTheAliasesWhenTheTileIsOff() {
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+        p.showEnderChest = false;
+        p.enderChestEntry().command = "pv ender";
+
+        assertTrue(CommandMatcher.matchWithEnder("ec", p).isEmpty());
+        assertTrue(CommandMatcher.matchWithEnder("pv ender", p).isEmpty());
+        assertEquals(OptionalInt.of(1), CommandMatcher.matchWithEnder("pv 1", p), "ordinary vaults are unaffected");
+    }
+
+    /** This runs on every command sent, so it must not leave a tile the player never asked for. */
+    @Test void matchWithEnderDoesNotCreateTheEnderChest() {
+        VaultProfile p = new VaultProfile();
+        CommandMatcher.matchWithEnder("something else", p);
+        CommandMatcher.matchWithEnder("ec", p);
+
+        assertNull(p.enderChest);
+    }
+
+    /** The ordinary matcher is untouched: it answers for configured entries and nothing else. */
+    @Test void matchItselfKnowsNothingOfTheEnderChest() {
+        VaultProfile p = new VaultProfile();
+        p.enderChestEntry();
+
+        assertTrue(CommandMatcher.match("ec", p).isEmpty());
+        assertTrue(CommandMatcher.match("enderchest", p).isEmpty());
+    }
+
+    /** The blank guard again: an ender command edited away to nothing must not match a bare slash. */
+    @Test void matchWithEnderRefusesBlankSendsAndNoProfile() {
+        VaultProfile p = new VaultProfile();
+        p.enderChestEntry().command = "  ";
+
+        assertTrue(CommandMatcher.matchWithEnder("/", p).isEmpty());
+        assertTrue(CommandMatcher.matchWithEnder("", p).isEmpty());
+        assertTrue(CommandMatcher.matchWithEnder(null, p).isEmpty());
+        assertTrue(CommandMatcher.matchWithEnder("ec", null).isEmpty(), "no profile, nothing to match");
+    }
+
     private static OptionalInt toOpt(OptionalInt o) { return o; }
 }
