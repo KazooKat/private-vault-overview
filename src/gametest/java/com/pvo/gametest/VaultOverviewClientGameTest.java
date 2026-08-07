@@ -95,6 +95,14 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	private static final int SCROLL_STEP = 20;
 
 	/**
+	 * How far inside its bottom-right corner the large-tile click lands. Small enough that the point
+	 * is clear of the rectangle a small tile would occupy -- which is what makes that click able to
+	 * tell the two layouts apart -- and not on the very edge, which is half-open and would sit one
+	 * pixel outside the tile. See {@link #tileSize}.
+	 */
+	private static final int LARGE_CLICK_INSET = 6;
+
+	/**
 	 * The normal section's order as {@link #customSortDrag} left it, so the rejoin phase can check
 	 * the arrangement came back rather than only that a sort mode flag did.
 	 */
@@ -715,7 +723,8 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	 *
 	 * <p>The click is what makes this more than a screenshot. Drawing and hit-testing are two reads
 	 * of the same number, and if the second one had stayed at the shipped 12px the tile a player
-	 * aimed at would not be the tile they got.
+	 * aimed at would not be the tile they got. It is aimed at the tile's far corner for that reason;
+	 * see the comment on the click itself, which is the load-bearing part of the phase.
 	 */
 	private void tileSize(ClientGameTestContext context) {
 		openGallery(context);
@@ -743,13 +752,31 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		screenshot(context, "gallery-large");
 
 		// The pinned section is the one that is on screen unscrolled at this size. Clicking it
-		// sends /ec, so a container opening is proof the click landed on the tile the large layout
-		// says is there.
+		// sends /ec, so a container opening is proof the click landed on the tile.
 		TileLayout.Rect ender = onScreenTile(context, VaultProfile.ENDER_ID);
-		assertTrue(ender.w() == TileLayout.of(VaultProfile.TILE_CELL_LARGE).tileW(),
-				"the tile should be laid out at the large width, was " + ender.w() + " wide");
 
-		clickAt(context, ender.x() + ender.w() / 2, ender.y() + ender.h() / 2);
+		// Aimed at the far corner, and that is the whole point of this phase.
+		//
+		// Both layouts start this tile at the same origin -- GAP across and one section label down,
+		// neither of which scales with the cell -- so the small layout's rectangle here is exactly
+		// small.tileW() x small.tileH() from ender.x(), ender.y(). A click at the tile's *centre*
+		// falls inside that rectangle as well, so it would be answered identically by a gallery
+		// whose hit-testing had stayed at the shipped 12px while it drew at 18: the bug the phase
+		// exists to catch would pass it. The corner is outside on both axes, so only the large
+		// layout can answer it -- at the small one the point lands in the empty space beside a
+		// one-tile section, no tile is hit, no command is sent, and the wait below times out.
+		TileLayout.Metrics small = TileLayout.of(VaultProfile.TILE_CELL_SMALL);
+		int clickX = ender.x() + ender.w() - LARGE_CLICK_INSET;
+		int clickY = ender.y() + ender.h() - LARGE_CLICK_INSET;
+
+		assertTrue(clickX >= ender.x() + small.tileW() && clickY >= ender.y() + small.tileH(),
+				"the click at (" + clickX + ", " + clickY + ") is still inside the "
+						+ small.tileW() + "x" + small.tileH() + " rectangle the small layout puts here, so a"
+						+ " gallery drawing large tiles and hit-testing small ones would pass this phase");
+
+		assertOnScreen(context, clickX, clickY, "the far corner of the pinned tile at the large size");
+
+		clickAt(context, clickX, clickY);
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
 		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);

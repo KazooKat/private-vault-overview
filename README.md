@@ -327,4 +327,3 @@ the published jar. Nothing about them ships.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-</content>
