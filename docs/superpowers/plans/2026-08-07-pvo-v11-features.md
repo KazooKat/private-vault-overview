@@ -72,6 +72,7 @@
 **Interfaces:**
 - Cell tooltip: replace the plain item tooltip with `setTooltipForNextFrame(font, List.of(stack.getHoverName(), Component.literal("Count: " + stack.getCount())), Optional.empty(), x, y)` (research §3 lists this overload). Count line only when count > 0; keep full item tooltip if simpler — but count must be visible either way.
 - `showStackNumbers` on: for each non-empty cell with count > 1, draw the count bottom-right of the cell at half scale (translate/scale pattern, white text `0xFFFFFFFF` with shadow), AFTER the item so it draws on top.
+- Hold-Left-Shift override: digits also render while Left Shift is held, i.e. the render condition is `profile.showStackNumbers || leftShiftDown`. Detect per frame in `extractRenderState` — specifically LEFT shift (user spec): `InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_KEY_LEFT_SHIFT)` (**VERIFY** the exact `isKeyDown`/window-handle accessor names via javap; `Screen.hasShiftDown()` catches both shifts and is the fallback if the left-only form isn't practical — note which you shipped).
 
 - [ ] **Step 1: Implement. Step 2: Full suite + build + boot. Step 3: Commit** `feat: stack count tooltip and optional cell numbers`
 
