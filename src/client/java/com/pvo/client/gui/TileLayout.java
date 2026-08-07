@@ -43,6 +43,7 @@ public final class TileLayout {
 	/** The entry id carried by the "add a vault" tile, which stands for no entry at all. */
 	public static final int PLUS_ID = -1;
 
+	public static final String ENDER_LABEL = "Ender Chest";
 	public static final String FAVORITES_LABEL = "★ Bookmarked";
 	public static final String NORMALS_LABEL = "Vaults";
 
@@ -80,24 +81,29 @@ public final class TileLayout {
 	}
 
 	/**
-	 * Every tile, in draw and hit-test order: bookmarked vaults first, then the rest, then the
-	 * "+" tile last.
+	 * Every tile, in draw and hit-test order: the pinned tile first, then bookmarked vaults, then
+	 * the rest, then the "+" tile last.
 	 *
+	 * @param enderId     the pinned ender chest tile's id, or {@code null} when it is switched off.
+	 *                    A single id rather than a list, because that section is one tile by
+	 *                    definition and a list could be handed two
 	 * @param favoriteIds bookmarked entry ids, in the order they should appear
 	 * @param normalIds   the remaining entry ids, in the order they should appear
 	 * @param viewW       width of the scrollable viewport
 	 * @param scrollY     how far the content is scrolled down; subtracted from every y
 	 */
-	public static List<Placed> layout(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY) {
+	public static List<Placed> layout(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
+			int scrollY) {
 		List<Placed> tiles = new ArrayList<>();
-		walk(favoriteIds, normalIds, viewW, scrollY, tiles, null);
+		walk(enderId, favoriteIds, normalIds, viewW, scrollY, tiles, null);
 		return tiles;
 	}
 
 	/** The section headings for the same layout, positioned to match {@link #layout}. */
-	public static List<Section> sections(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY) {
+	public static List<Section> sections(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
+			int scrollY) {
 		List<Section> sections = new ArrayList<>();
-		walk(favoriteIds, normalIds, viewW, scrollY, null, sections);
+		walk(enderId, favoriteIds, normalIds, viewW, scrollY, null, sections);
 		return sections;
 	}
 
@@ -105,8 +111,8 @@ public final class TileLayout {
 	 * Total height of the content, used to clamp scrolling. Measured unscrolled, since how far
 	 * the player has scrolled cannot change how much there is to scroll through.
 	 */
-	public static int contentHeight(List<Integer> favoriteIds, List<Integer> normalIds, int viewW) {
-		return walk(favoriteIds, normalIds, viewW, 0, null, null);
+	public static int contentHeight(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW) {
+		return walk(enderId, favoriteIds, normalIds, viewW, 0, null, null);
 	}
 
 	/**
@@ -217,10 +223,23 @@ public final class TileLayout {
 	 *
 	 * @return the content height
 	 */
-	private static int walk(List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY,
+	private static int walk(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY,
 			List<Placed> tilesOut, List<Section> sectionsOut) {
 		int cols = columns(viewW);
 		int y = 0;
+
+		// First, and above the bookmarked section: the tile is pinned, and a pinned tile that sat
+		// under whatever the player happened to bookmark would not be. Placed through the same row
+		// walk as every other section, so it wraps, scrolls and hit-tests identically -- it is one
+		// tile, so the wrap never fires, but nothing here has to know that.
+		if (enderId != null) {
+			if (sectionsOut != null) {
+				sectionsOut.add(new Section(ENDER_LABEL, GAP, y - scrollY));
+			}
+
+			y += SECTION_LABEL_H;
+			y = placeRow(null, enderId, cols, y, scrollY, tilesOut);
+		}
 
 		if (favoriteIds != null && !favoriteIds.isEmpty()) {
 			if (sectionsOut != null) {

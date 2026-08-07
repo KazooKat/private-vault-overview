@@ -15,6 +15,17 @@ public class VaultProfile {
 	public static final String DEFAULT_COMMAND_BASE = "pv";
 
 	/**
+	 * The id the pinned ender chest tile carries. Negative, and so outside the space
+	 * {@link #nextId} allocates from -- ids there start at 1 and only ever climb -- which is what
+	 * makes it safe as a sentinel: no vault can ever be given this id, so no lookup that finds it
+	 * can be looking at a vault by mistake.
+	 */
+	public static final int ENDER_ID = -100;
+
+	/** What {@link #enderChestEntry} ships with, and one of the aliases the matcher recognises. */
+	public static final String DEFAULT_ENDER_COMMAND = "ec";
+
+	/**
 	 * Which revision of the profile format this file is. Written on every save; a file from
 	 * before the stamp existed leaves this initialiser untouched, which is correct -- version 1
 	 * is exactly the shape those files have.
@@ -48,6 +59,27 @@ public class VaultProfile {
 	public boolean autoAdd = true;
 
 	/**
+	 * The ender chest tile, or {@code null} until something first asks for it.
+	 *
+	 * <p>A key of its own rather than a member of {@link #entries}, and that is the whole design:
+	 * everything that operates on vaults -- {@link #delete}, {@link #orderedIds}, {@link #nextId},
+	 * {@link #createNext}, {@link AutoAdd} -- works over that list, so none of them has to have
+	 * heard of this tile in order to leave it alone. It is pinned, unnumbered and undeletable by
+	 * construction rather than by a special case in each of them.
+	 */
+	public VaultEntry enderChest = null;
+
+	/**
+	 * Show the pinned ender chest tile, and treat its commands as opening it.
+	 *
+	 * <p>On by default: every server has an ender chest whether or not it has vaults. Turned off it
+	 * is not merely hidden -- {@link CommandMatcher#matchWithEnder} stops claiming {@code /ec} as
+	 * well, because recording the contents of a container the player has told us not to show them
+	 * is not something a display setting should still be doing.
+	 */
+	public boolean showEnderChest = true;
+
+	/**
 	 * Lower bound for the next id, raised on every create and never lowered. Persisted
 	 * so that deleting the highest-numbered vault does not make its id available again
 	 * across a save/load cycle.
@@ -77,6 +109,40 @@ public class VaultProfile {
 
 	public VaultEntry byId(int id) {
 		return entries.stream().filter(e -> e.id == id).findFirst().orElse(null);
+	}
+
+	/**
+	 * The ender chest tile, made on first access.
+	 *
+	 * <p>Lazily, so that a profile which has never drawn the tile does not gain a key for it, and a
+	 * player who leaves the feature off never has one written to their file at all.
+	 *
+	 * <p>The id is stamped on every call, not only at creation. It is the sentinel every caller
+	 * keys on -- the editor screen it opens, the decode cache the capture invalidates -- and a
+	 * hand-edited file that dropped the key would otherwise load a tile claiming id 0 and send all
+	 * of them looking for a vault that does not exist.
+	 */
+	public VaultEntry enderChestEntry() {
+		if (enderChest == null) {
+			enderChest = new VaultEntry();
+			enderChest.displayName = "Ender Chest";
+			enderChest.command = DEFAULT_ENDER_COMMAND; // wire form, as every stored command is
+			enderChest.iconItemId = "minecraft:ender_chest";
+		}
+
+		enderChest.id = ENDER_ID;
+		return enderChest;
+	}
+
+	/**
+	 * {@link #byId}, plus {@link #ENDER_ID} for the ender chest.
+	 *
+	 * <p>The one lookup that knows the sentinel, so that the places which genuinely mean "the tile
+	 * this id names" -- the gallery, the editor, the capture commit -- say so in one call, and
+	 * every other reader of {@code byId} keeps its answer of "a configured vault, or nothing".
+	 */
+	public VaultEntry byIdOrEnder(int id) {
+		return id == ENDER_ID ? enderChestEntry() : byId(id);
 	}
 
 	/**

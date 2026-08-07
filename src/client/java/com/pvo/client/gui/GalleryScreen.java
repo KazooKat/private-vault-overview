@@ -342,6 +342,18 @@ public class GalleryScreen extends Screen {
 		return sectionIds(false);
 	}
 
+	/**
+	 * The pinned ender chest tile's id, or null when the player has the tile switched off -- which
+	 * is what {@link TileLayout} reads as "no such section".
+	 *
+	 * <p>Asked of the profile on every layout rather than cached, exactly as the two id lists are:
+	 * the setting can be flipped in the Settings screen and the gallery is rebuilt from the profile
+	 * every frame regardless.
+	 */
+	private static Integer enderId() {
+		return ProfileManager.current().showEnderChest ? VaultProfile.ENDER_ID : null;
+	}
+
 	private List<Integer> sectionIds(boolean bookmarked) {
 		VaultProfile profile = ProfileManager.current();
 		List<Integer> ids = new ArrayList<>();
@@ -369,7 +381,7 @@ public class GalleryScreen extends Screen {
 		List<Integer> normals = normalIds();
 		Set<Integer> wanted = Set.copyOf(bookmarked ? favorites : normals);
 
-		return TileLayout.layout(favorites, normals, width, scrollY).stream()
+		return TileLayout.layout(enderId(), favorites, normals, width, scrollY).stream()
 				.filter(p -> wanted.contains(p.entryId()))
 				.toList();
 	}
@@ -377,13 +389,18 @@ public class GalleryScreen extends Screen {
 	/**
 	 * Is a screen-space y inside the bookmarked section rather than the normal one?
 	 *
-	 * <p>The two sections are stacked, so the boundary is the "Vaults" heading -- the last one
+	 * <p>The sections are stacked, so the boundary is the "Vaults" heading -- the last one
 	 * {@link TileLayout#sections} emits and the only one it always emits. Asked of empty space as
 	 * well as of tiles, which is why it is a band test and not a hit test: a drop in the gap below
 	 * the last bookmarked row is still a drop in that section.
+	 *
+	 * <p>Everything above that heading counts, which now includes the pinned ender chest section.
+	 * That is the right answer rather than a gap in the test: releasing a bookmarked tile up there
+	 * lands it at the front of the bookmarked ones, which is where "above them all" means, and the
+	 * pinned tile itself never takes part in a drag to be displaced by it.
 	 */
 	private boolean overFavorites(double my) {
-		List<TileLayout.Section> sections = TileLayout.sections(favoriteIds(), normalIds(), width, scrollY);
+		List<TileLayout.Section> sections = TileLayout.sections(enderId(), favoriteIds(), normalIds(), width, scrollY);
 		return my - TITLE_BAR_H < sections.get(sections.size() - 1).y();
 	}
 
@@ -398,7 +415,7 @@ public class GalleryScreen extends Screen {
 	 * and either can leave a previously valid scroll position past the end.
 	 */
 	private void clampScroll(List<Integer> favorites, List<Integer> normals) {
-		int max = Math.max(0, TileLayout.contentHeight(favorites, normals, width) - viewportHeight());
+		int max = Math.max(0, TileLayout.contentHeight(enderId(), favorites, normals, width) - viewportHeight());
 		scrollY = Math.clamp(scrollY, 0, max);
 	}
 
@@ -461,11 +478,11 @@ public class GalleryScreen extends Screen {
 		g.enableScissor(0, TITLE_BAR_H, width, height);
 
 		try {
-			for (TileLayout.Section s : TileLayout.sections(favorites, normals, width, scrollY)) {
+			for (TileLayout.Section s : TileLayout.sections(enderId(), favorites, normals, width, scrollY)) {
 				g.text(font, s.label(), s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
 			}
 
-			for (TileLayout.Placed p : TileLayout.layout(favorites, normals, width, scrollY)) {
+			for (TileLayout.Placed p : TileLayout.layout(enderId(), favorites, normals, width, scrollY)) {
 				TileLayout.Rect r = onScreen(p.rect());
 
 				// Scrolled out of sight: skip before decoding anything for it.
@@ -480,7 +497,9 @@ public class GalleryScreen extends Screen {
 					continue;
 				}
 
-				VaultEntry entry = profile.byId(p.entryId());
+				// byIdOrEnder: the pinned tile is not one of the entries, and this is one of the
+				// three places that mean "the tile this id names" rather than "a configured vault".
+				VaultEntry entry = profile.byIdOrEnder(p.entryId());
 
 				if (entry == null) {
 					continue;
@@ -611,7 +630,11 @@ public class GalleryScreen extends Screen {
 		// One star, not two. The badge marking a vault as bookmarked is the same glyph as the
 		// button that toggles it, so they are the same star: always drawn gold when bookmarked,
 		// and drawn grey on hover when not, as the invitation to bookmark it.
-		if (entry.bookmarked || hovered) {
+		//
+		// The pinned tile has none. Bookmarking it would answer a question nobody asked: it is
+		// already at the top of the gallery in a section of its own, and the star's only effect is
+		// to move a tile into a section this one is not in. mouseClicked skips the zone to match.
+		if (!isEnder(entry) && (entry.bookmarked || hovered)) {
 			TileLayout.Rect star = starZone(r);
 			g.text(font, "★", star.x() + 2, star.y() + 2, entry.bookmarked ? COL_STAR : COL_STAR_OFF);
 		}
@@ -638,6 +661,17 @@ public class GalleryScreen extends Screen {
 	 */
 	private static boolean isUnseen(VaultEntry entry) {
 		return entry.rows == 0 && entry.contents == null;
+	}
+
+	/**
+	 * Is this the pinned ender chest tile?
+	 *
+	 * <p>Asked of the resolved entry rather than of the layout's id, so drawing and hit-testing
+	 * cannot answer it differently: both start from the entry {@code byIdOrEnder} handed back, and
+	 * that method is what guarantees the sentinel is on it.
+	 */
+	private static boolean isEnder(VaultEntry entry) {
+		return entry.id == VaultProfile.ENDER_ID;
 	}
 
 	private static int tileBackground(boolean unseen, boolean hovered) {
@@ -877,7 +911,7 @@ public class GalleryScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double x, double y, double scrollXAmount, double scrollYAmount) {
-		int max = Math.max(0, TileLayout.contentHeight(favoriteIds(), normalIds(), width) - viewportHeight());
+		int max = Math.max(0, TileLayout.contentHeight(enderId(), favoriteIds(), normalIds(), width) - viewportHeight());
 		scrollY = Math.clamp(scrollY - (int) (scrollYAmount * SCROLL_STEP), 0, max);
 		return true;
 	}
@@ -901,7 +935,7 @@ public class GalleryScreen extends Screen {
 		// close keybind would stay swallowed by a box the player has visibly left.
 		setFocused(null);
 
-		for (TileLayout.Placed p : TileLayout.layout(favoriteIds(), normalIds(), width, scrollY)) {
+		for (TileLayout.Placed p : TileLayout.layout(enderId(), favoriteIds(), normalIds(), width, scrollY)) {
 			TileLayout.Rect r = onScreen(p.rect());
 
 			if (!r.contains(mx, my)) {
@@ -915,7 +949,7 @@ public class GalleryScreen extends Screen {
 				return true;
 			}
 
-			VaultEntry entry = ProfileManager.current().byId(p.entryId());
+			VaultEntry entry = ProfileManager.current().byIdOrEnder(p.entryId());
 
 			if (entry == null) {
 				// Laid out from the same profile a moment ago, so this means it vanished
@@ -927,7 +961,10 @@ public class GalleryScreen extends Screen {
 			// command. The star toggles in place: the tile moves between the bookmarked and
 			// normal sections on the next frame by itself, because the layout is derived from
 			// the profile every time it is drawn.
-			if (starZone(r).contains(mx, my)) {
+			//
+			// The pinned tile has no star to test for -- see drawVaultTile -- so that corner is
+			// part of its body and opens the ender chest like the rest of it.
+			if (!isEnder(entry) && starZone(r).contains(mx, my)) {
 				entry.bookmarked = !entry.bookmarked;
 				ProfileManager.saveCurrent();
 				return true;
@@ -941,7 +978,11 @@ public class GalleryScreen extends Screen {
 			// Numeric mode is untouched by any of the drag machinery: the command runs on the
 			// press, exactly as it always has, and pressedId stays NO_PRESS so mouseDragged and
 			// mouseReleased below fall straight through to the base class.
-			if (!ProfileManager.current().customSort) {
+			//
+			// So is the pinned tile, in either mode. It is the only tile in its section, so there
+			// is nowhere to drag it to and no order it could take part in -- and returning here is
+			// what keeps it out of pressedId, which every part of the drag hangs off.
+			if (isEnder(entry) || !ProfileManager.current().customSort) {
 				runVault(entry);
 				return true;
 			}

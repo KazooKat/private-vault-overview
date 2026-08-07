@@ -4,6 +4,7 @@ import com.pvo.client.data.ColorParse;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
+import com.pvo.client.data.VaultProfile;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -21,6 +22,10 @@ import net.minecraft.world.item.Items;
 /**
  * The editor for one vault: its name, the command that opens it, its icon, whether it is
  * bookmarked, and the way to delete it.
+ *
+ * <p>Also the editor for the pinned ender chest tile, which is opened with
+ * {@link VaultProfile#ENDER_ID} and is looked up by {@code byIdOrEnder} rather than {@code byId}
+ * for that reason. Two of its controls are dropped there; see {@link #editingEnderChest()}.
  *
  * <p>Edits are written straight through to the {@link VaultEntry} as they are typed and saved on
  * the way out, so there is no separate model to keep in step and nothing to lose by taking a
@@ -42,6 +47,9 @@ public class EditVaultScreen extends Screen {
 
 	/** Three captioned boxes -- name, command, colour -- then icon, bookmark and the bottom row. */
 	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) * 3 + (ROW_H + GAP) * 2 + ROW_H;
+
+	/** The same block without the bookmark row, which the ender chest's editor does not show. */
+	private static final int ENDER_BLOCK_H = BLOCK_H - (ROW_H + GAP);
 
 	/** Clear of the title, and never so high that the block runs off a short window. */
 	private static final int MIN_TOP = 34;
@@ -103,7 +111,17 @@ public class EditVaultScreen extends Screen {
 	 * profile swap. Looked up fresh every time; see the class comment.
 	 */
 	private VaultEntry entry() {
-		return ProfileManager.current().byId(entryId);
+		return ProfileManager.current().byIdOrEnder(entryId);
+	}
+
+	/**
+	 * Is this the editor for the pinned ender chest tile? That tile has no Delete and no Bookmark:
+	 * it cannot be removed -- it is not one of the profile's entries to remove -- and bookmarking
+	 * it would move it into a section it is not in. Its name, command and icon are editable like
+	 * any other tile's.
+	 */
+	private boolean editingEnderChest() {
+		return entryId == VaultProfile.ENDER_ID;
 	}
 
 	// ---------------------------------------------------------------- layout
@@ -126,7 +144,7 @@ public class EditVaultScreen extends Screen {
 		deleteArmed = false;
 
 		left = (width - COL_W) / 2;
-		int y = Math.max(MIN_TOP, (height - BLOCK_H) / 2);
+		int y = Math.max(MIN_TOP, (height - (editingEnderChest() ? ENDER_BLOCK_H : BLOCK_H)) / 2);
 
 		nameLabelY = y;
 		y += LABEL_H;
@@ -166,6 +184,15 @@ public class EditVaultScreen extends Screen {
 				.bounds(left, y, COL_W, ROW_H)
 				.build());
 		y += ROW_H + GAP;
+
+		// Neither control means anything for the pinned tile -- see editingEnderChest -- and the
+		// bottom row gives its whole width to Done rather than leaving a dead half beside it.
+		if (editingEnderChest()) {
+			addRenderableWidget(Button.builder(Component.literal("Done"), b -> done())
+					.bounds(left, y, COL_W, ROW_H)
+					.build());
+			return;
+		}
 
 		bookmarkButton = Button.builder(bookmarkLabel(entry), b -> toggleBookmark())
 				.bounds(left, y, COL_W, ROW_H)

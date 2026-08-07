@@ -36,6 +36,17 @@ class AutoAddTest {
         assertTrue(AutoAdd.parseIndex("7", "pv").isEmpty());           // number alone
     }
 
+    /**
+     * The ender chest's commands are aliases, not vault numbers, so no typed "/ec" can grow an
+     * ordinary tile -- not even on a server whose vault command happens to be one of them.
+     */
+    @Test void enderChestAliasesNeverAutoAdd() {
+        assertTrue(AutoAdd.parseIndex("ec", "pv").isEmpty());
+        assertTrue(AutoAdd.parseIndex("enderchest", "pv").isEmpty());
+        assertTrue(AutoAdd.parseIndex("ec", "ec").isEmpty());
+        assertTrue(AutoAdd.parseIndex("enderchest", "enderchest").isEmpty());
+    }
+
     @Test void parseIndexUsesTheBaseItIsGiven() {
         assertEquals(OptionalInt.of(3), AutoAdd.parseIndex("vault 3", "vault"));
         assertTrue(AutoAdd.parseIndex("pv 3", "vault").isEmpty());

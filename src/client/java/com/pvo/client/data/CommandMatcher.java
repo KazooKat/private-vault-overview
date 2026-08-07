@@ -2,6 +2,7 @@ package com.pvo.client.data;
 
 import java.util.Locale;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -11,6 +12,16 @@ import java.util.regex.Pattern;
  */
 public final class CommandMatcher {
 	private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
+
+	/**
+	 * Commands that open the ender chest whatever its tile is configured with. Already in
+	 * {@link #normalize}d form, since that is what they are compared against.
+	 *
+	 * <p>Two, not a list to taste: {@code ec} is what the tile ships with, and {@code enderchest}
+	 * is what the same servers spell it out as. Anything more would be guessing at other people's
+	 * commands, and every guess is a command of the player's own this could claim by mistake.
+	 */
+	private static final Set<String> ENDER_ALIASES = Set.of(VaultProfile.DEFAULT_ENDER_COMMAND, "enderchest");
 
 	private CommandMatcher() {
 	}
@@ -130,6 +141,49 @@ public final class CommandMatcher {
 			if (sent.equals(normalize(e.command))) {
 				return OptionalInt.of(e.id);
 			}
+		}
+
+		return OptionalInt.empty();
+	}
+
+	/**
+	 * The tile a sent command opens, counting the pinned ender chest as one of them.
+	 *
+	 * <p>Configured vaults are tried first, through {@link #match} unchanged, and win outright: a
+	 * player who gave one of their vaults the command {@code ec} has said what {@code ec} means on
+	 * that server, and a built-in alias must not overrule it.
+	 *
+	 * <p>The ender chest answers to its own configured command <em>and</em> to the fixed aliases
+	 * either way, so the tile still arms on the command everyone types even after it has been
+	 * pointed at a server-specific one.
+	 *
+	 * <p>Reads {@link VaultProfile#enderChest} rather than creating it. This runs on every command
+	 * the player sends, and a matcher that made a tile as a side effect would write one into a
+	 * profile that has the feature switched off.
+	 *
+	 * @return the entry id, {@link VaultProfile#ENDER_ID} for the ender chest, or empty for a
+	 *         command that is not ours
+	 */
+	public static OptionalInt matchWithEnder(String sentCommand, VaultProfile profile) {
+		OptionalInt vault = match(sentCommand, profile);
+
+		if (vault.isPresent() || profile == null || !profile.showEnderChest) {
+			return vault;
+		}
+
+		String sent = normalize(sentCommand);
+
+		// The same blank guard match makes, and for the same reason: an ender command edited away
+		// to nothing would otherwise be opened by a lone "/".
+		if (sent.isEmpty()) {
+			return OptionalInt.empty();
+		}
+
+		VaultEntry ender = profile.enderChest;
+
+		if (ENDER_ALIASES.contains(sent)
+				|| (ender != null && sent.equals(normalize(ender.command)))) {
+			return OptionalInt.of(VaultProfile.ENDER_ID);
 		}
 
 		return OptionalInt.empty();

@@ -14,7 +14,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * The per-profile settings: which command opens a vault, and the four behaviours that are a matter
+ * The per-profile settings: which command opens a vault, and the five behaviours that are a matter
  * of taste rather than of server.
  *
  * <p>Per profile means per server, since that is how {@link ProfileManager} keys them -- a server
@@ -34,8 +34,8 @@ public class SettingsScreen extends Screen {
 
 	private static final int GAP = 8;
 
-	/** The command caption + box, four toggles, then Done. */
-	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) + (ROW_H + GAP) * 4 + ROW_H;
+	/** The command caption + box, five toggles, then Done. */
+	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) + (ROW_H + GAP) * 5 + ROW_H;
 
 	/** Clear of the title, and never so high that the block runs off a short window. */
 	private static final int MIN_TOP = 34;
@@ -101,6 +101,13 @@ public class SettingsScreen extends Screen {
 		addRenderableWidget(toggle("Auto-add typed vaults", y,
 				() -> ProfileManager.current().autoAdd,
 				v -> ProfileManager.current().autoAdd = v));
+		y += ROW_H + GAP;
+
+		// Off is off in both senses: the tile goes, and the mod stops claiming "/ec" as one of its
+		// commands. See VaultProfile.showEnderChest.
+		addRenderableWidget(toggle("Ender chest tile", y,
+				() -> ProfileManager.current().showEnderChest,
+				v -> ProfileManager.current().showEnderChest = v));
 		y += ROW_H + GAP;
 
 		addRenderableWidget(Button.builder(Component.literal("Done"), b -> done())

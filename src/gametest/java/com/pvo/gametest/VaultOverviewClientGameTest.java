@@ -8,6 +8,7 @@ import com.pvo.client.PvoClient;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
+import com.pvo.client.data.VaultProfile;
 import com.pvo.client.gui.EditVaultScreen;
 import com.pvo.client.gui.GalleryScreen;
 import com.pvo.client.gui.IconPickerScreen;
@@ -477,8 +478,13 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 			Collections.sort(favorites);
 
+			// The pinned ender chest section, exactly as GalleryScreen.enderId() decides it. Left
+			// out, every rect below would come back a section-label and a tile too high, and every
+			// click these tests make would land on the wrong vault.
+			Integer enderId = ProfileManager.current().showEnderChest ? VaultProfile.ENDER_ID : null;
+
 			// scrollY is zero: these tests never make enough vaults to scroll.
-			for (TileLayout.Placed placed : TileLayout.layout(favorites, normals, screen.width, 0)) {
+			for (TileLayout.Placed placed : TileLayout.layout(enderId, favorites, normals, screen.width, 0)) {
 				if (placed.entryId() == entryId) {
 					TileLayout.Rect rect = placed.rect();
 					return new TileLayout.Rect(rect.x(), rect.y() + TITLE_BAR_H, rect.w(), rect.h());

@@ -79,8 +79,13 @@ public class IconPickerScreen extends Screen {
 		this.back = back;
 	}
 
+	/**
+	 * {@code byIdOrEnder}, because the pinned ender chest tile has an icon to pick too and reaches
+	 * this screen through the same Icon button. A plain {@code byId} would answer null for it, and
+	 * {@link #tick()} would bounce straight back to the gallery the moment it opened.
+	 */
 	private VaultEntry entry() {
-		return ProfileManager.current().byId(entryId);
+		return ProfileManager.current().byIdOrEnder(entryId);
 	}
 
 	// ---------------------------------------------------------------- layout

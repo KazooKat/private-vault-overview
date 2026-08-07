@@ -87,7 +87,10 @@ public final class CaptureGlue {
 		ClientSendMessageEvents.COMMAND.register(command -> {
 			VaultProfile profile = ProfileManager.current();
 
-			OptionalInt matched = CommandMatcher.match(command, profile);
+			// matchWithEnder, not match: the pinned ender chest tile is armed by the same send path
+			// as any vault, it simply is not one of the profile's entries. It answers with
+			// VaultProfile.ENDER_ID, which commit() below resolves the same way the gallery does.
+			OptionalInt matched = CommandMatcher.matchWithEnder(command, profile);
 			if (matched.isPresent()) {
 				controller.arm(matched.getAsInt());
 				return;
@@ -202,7 +205,10 @@ public final class CaptureGlue {
 			return;
 		}
 
-		VaultEntry entry = ProfileManager.current().byId(session.entryId);
+		// byIdOrEnder, so an armed ender chest lands on the pinned tile rather than on nothing. It
+		// is the only difference the ender capture makes here: the snapshot, the row count, the
+		// auto-name and the decode-cache invalidation all key on the same id and need no branch.
+		VaultEntry entry = ProfileManager.current().byIdOrEnder(session.entryId);
 		if (entry == null) {
 			return; // deleted while the screen was open
 		}

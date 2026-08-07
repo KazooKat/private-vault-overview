@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -409,6 +410,108 @@ class ProfileStoreTest {
 
         Files.writeString(f, "{\"formatVersion\":1,\"entries\":[{\"id\":1}]}");
         assertTrue(ProfileStore.load(f).autoAdd, "a v1.0 file has no such key and means on");
+    }
+
+    // ------------------------------------------------------------------ ender chest
+
+    /**
+     * The pinned tile is made the first time anything asks for it and kept thereafter. Kept, not
+     * remade: once the player has renamed it or changed its command, a second call handing back a
+     * fresh one would throw that away every time the gallery drew a frame.
+     */
+    @Test void enderChestEntryIsCreatedOnceAndKeptAfterwards() {
+        VaultProfile p = new VaultProfile();
+        assertNull(p.enderChest, "nothing has asked for it yet");
+
+        VaultEntry e = p.enderChestEntry();
+        assertEquals(VaultProfile.ENDER_ID, e.id);
+        assertEquals("Ender Chest", e.displayName);
+        assertEquals("ec", e.command);
+        assertEquals("minecraft:ender_chest", e.iconItemId);
+
+        e.displayName = "Ender";
+        assertSame(e, p.enderChestEntry());
+        assertEquals("Ender", p.enderChestEntry().displayName);
+    }
+
+    /**
+     * The sentinel sits outside the id space {@code nextId} allocates from, and the tile itself
+     * sits outside {@code entries} -- so every method that works over that list ignores it without
+     * having been told to.
+     */
+    @Test void theEnderChestIsNotOneOfTheEntries() {
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+        p.enderChestEntry();
+
+        assertNull(p.byId(VaultProfile.ENDER_ID), "byId works over entries, so it has to miss");
+        assertEquals(1, p.entries.size());
+        assertEquals(List.of(1), p.orderedIds(false));
+        assertEquals(List.of(1), p.orderedIds(true));
+        assertEquals(2, p.nextId(), "the sentinel is not a used id");
+
+        p.delete(VaultProfile.ENDER_ID);
+        assertNotNull(p.enderChest, "delete works over entries and cannot reach it");
+    }
+
+    /** The one lookup that knows about the sentinel -- and only about that one. */
+    @Test void byIdOrEnderResolvesTheSentinelAndDefersEverythingElseToById() {
+        VaultProfile p = new VaultProfile();
+        VaultEntry vault = p.createNext();
+
+        assertSame(p.enderChestEntry(), p.byIdOrEnder(VaultProfile.ENDER_ID));
+        assertSame(vault, p.byIdOrEnder(1));
+        assertNull(p.byIdOrEnder(99));
+    }
+
+    @Test void roundTripPreservesTheEnderChestAndItsToggle() {
+        VaultProfile p = new VaultProfile();
+        p.showEnderChest = false;
+        VaultEntry e = p.enderChestEntry();
+        e.displayName = "Ender";
+        e.command = "echest";
+        e.iconItemId = "minecraft:barrel";
+        e.rows = 3;
+        e.contents = JsonParser.parseString("[{\"id\":\"minecraft:stone\",\"count\":3}]").getAsJsonArray();
+        e.lastSeen = 999L;
+
+        Path f = dir.resolve("s.json");
+        ProfileStore.save(f, p);
+        VaultProfile q = ProfileStore.load(f);
+
+        assertFalse(q.showEnderChest);
+        VaultEntry r = q.enderChestEntry();
+        assertEquals(VaultProfile.ENDER_ID, r.id);
+        assertEquals("Ender", r.displayName);
+        assertEquals("echest", r.command);
+        assertEquals("minecraft:barrel", r.iconItemId);
+        assertEquals(3, r.rows);
+        assertEquals(e.contents, r.contents);
+        assertEquals(999L, r.lastSeen);
+        assertNull(q.byId(VaultProfile.ENDER_ID), "and it is still not an entry after a load");
+    }
+
+    /** A v1.0 file has neither key: the tile is on, and nothing has made it yet. */
+    @Test void enderChestKeysAbsentFromTheFileTakeTheirDefaults() throws IOException {
+        Path f = dir.resolve("s.json");
+        Files.writeString(f, "{\"formatVersion\":1,\"entries\":[{\"id\":1}]}");
+
+        VaultProfile p = ProfileStore.load(f);
+        assertTrue(p.showEnderChest, "absent means shown, not Java's false");
+        assertNull(p.enderChest);
+    }
+
+    /**
+     * The id is the sentinel every caller keys on -- the editor screen, the decode cache -- so a
+     * hand-edited file that dropped it must not come back as a tile claiming id 0.
+     */
+    @Test void aStoredEnderChestMissingItsIdComesBackCarryingTheSentinel() throws IOException {
+        Path f = dir.resolve("s.json");
+        Files.writeString(f, "{\"entries\":[],\"enderChest\":{\"displayName\":\"Ender\"}}");
+
+        VaultProfile p = ProfileStore.load(f);
+        assertEquals(VaultProfile.ENDER_ID, p.enderChestEntry().id);
+        assertEquals("Ender", p.enderChestEntry().displayName, "only the id is repaired");
     }
 
     @Test void saveCreatesMissingParentDirectories() {
