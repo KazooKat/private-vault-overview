@@ -108,14 +108,30 @@
 
 ---
 
-### Task 7: Gametest extension + README + polish
+### Task 7: Vault item search
+
+**Files:**
+- Create: `src/client/java/com/pvo/client/gui/SearchMatcher.java`
+- Modify: `src/client/java/com/pvo/client/gui/GalleryScreen.java`
+- Test: `src/test/java/com/pvo/gui/SearchMatcherTest.java`
+
+**Interfaces:**
+- `SearchMatcher.matches(String query, String idPath, String displayName) -> boolean` — MC-free: blank query → true (everything "matches" = no filtering); else case-insensitive contains on either input (null-safe on all three). Unit-test: blank/null query passes all; "dia" matches idPath "diamond_ore"; matches displayName "Block of Diamond" case-insensitively; "xyz" matches neither; null idPath/displayName tolerated.
+- GalleryScreen: `EditBox` search field in the title bar LEFT side (buttons stay right; follow IconPickerScreen's search-box pattern incl. the `setInitialFocus` override caution — but do NOT steal focus on open: gallery's primary interaction stays clicking, so no initial focus on the box). Per frame, when query non-blank: for each rendered mini-cell, `SearchMatcher.matches(query, itemIdPath, stack.getHoverName().getString())` — match → draw a highlight outline over the cell (`0xFFFFD700`); no match → after drawing the item, `fill` the cell with translucent black `0xB0000000` (dims it). Unseen (NO DATA) tiles render as before (nothing to search). Compute the item id path once per cell via the icon-cache pattern (`BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath()`).
+- Keybind interplay (critical): when the search box is focused, `keyPressed` must route to the box FIRST and must NOT let the gallery-close keybind fire (grave is a printable char — without this guard typing "`" or the bound key closes the screen). Esc while the box is focused clears/unfocuses the box instead of closing the gallery; Esc with box unfocused closes as today.
+
+- [ ] **Step 1: Failing SearchMatcher tests. Step 2-3: RED → implement → green. Step 4: GalleryScreen wiring. Step 5: Full suite + build + boot. Step 6: Commit** `feat: vault item search with highlight and dim`
+
+---
+
+### Task 8: Gametest extension + README + polish
 
 **Files:**
 - Modify: `src/gametest/java/com/pvo/gametest/VaultOverviewClientGameTest.java`, `README.md`, screenshots in `docs/screenshots/`
 
 **Interfaces:** consumes everything.
 
-- [ ] **Step 1: Extend the gametest** (follow its existing phase style) with, minimum: (a) auto-add — send `pv 2` via the connection (no tile exists), assert a "Vault 2" entry appears in the profile and capture binds when the test container opens; (b) settings screen — open via gear button click, toggle stack numbers + custom sort, Done, assert persisted fields; (c) color — set a hex color via EditVaultScreen's field, screenshot the tinted tile; (d) red NO DATA — screenshot; (e) stack numbers on — screenshot showing digits; (f) custom sort persistence — call the same click-path a user would where feasible, else set sortIndex via UI drag if the input API allows drag (mouse press-move-release), else assert `orderedIds` effect through the profile after `moveBefore` triggered by a scripted drag; document exactly which input path was used. Read the new screenshots yourself and report what they show.
+- [ ] **Step 1: Extend the gametest** (follow its existing phase style) with, minimum: (g) search — type a query in the search bar, screenshot showing highlight + dim, assert typing the bound close key into the box did NOT close the screen; (a) auto-add — send `pv 2` via the connection (no tile exists), assert a "Vault 2" entry appears in the profile and capture binds when the test container opens; (b) settings screen — open via gear button click, toggle stack numbers + custom sort, Done, assert persisted fields; (c) color — set a hex color via EditVaultScreen's field, screenshot the tinted tile; (d) red NO DATA — screenshot; (e) stack numbers on — screenshot showing digits; (f) custom sort persistence — call the same click-path a user would where feasible, else set sortIndex via UI drag if the input API allows drag (mouse press-move-release), else assert `orderedIds` effect through the profile after `moveBefore` triggered by a scripted drag; document exactly which input path was used. Read the new screenshots yourself and report what they show.
 - [ ] **Step 2: README** — new "Settings" section (gear, four settings, auto-naming overwrite semantics), auto-add behavior, colors, counts, custom sort, updated screenshots (swap stale ones).
 - [ ] **Step 3: Full gate**: `cleanTest test` green, `clean build` green, `runClientGameTest` green. **Step 4: Commit** `feat: v1.1 gametest coverage, readme`
 
@@ -123,6 +139,6 @@
 
 ## Execution notes
 
-- Task 1 first; 2-6 sequential (Tasks 3/4/5/6 all touch GalleryScreen — do not parallelize); 7 last.
+- Task 1 first; 2-7 sequential (Tasks 3/4/5/6/7 all touch GalleryScreen — do not parallelize); 8 last.
 - GalleryScreen is growing: if any task pushes it past ~600 lines, extract a `TileRenderer` helper rather than inlining more — note it in the report, don't restructure beyond that.
 - Release after final review: version bump to 1.1.0 in gradle.properties happens at release time (controller does it), not in a task.
