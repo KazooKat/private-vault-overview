@@ -22,7 +22,9 @@ public final class ProfileStore {
 	/**
 	 * Loads the profile at {@code file}. A missing file yields an empty profile. A file
 	 * that cannot be parsed into a profile is moved aside to {@code <name>.bak} and an
-	 * empty profile with {@link VaultProfile#wasCorrupt} set is returned instead.
+	 * empty profile with {@link VaultProfile#wasCorrupt} set is returned instead. If that
+	 * move fails the unreadable file stays put and {@link VaultProfile#backupFailed} is set
+	 * as well, which makes {@code file} unsafe to write to.
 	 *
 	 * @throws UncheckedIOException if the file exists but cannot be read at all, since
 	 *         returning an empty profile would invite the caller to save over data that
@@ -60,15 +62,18 @@ public final class ProfileStore {
 	/** Moves an unusable profile out of the way and returns a fresh one flagged corrupt. */
 	private static VaultProfile setAside(Path file) {
 		Path bak = file.resolveSibling(file.getFileName() + ".bak");
+		VaultProfile p = new VaultProfile();
+		p.wasCorrupt = true;
+
 		try {
 			Files.move(file, bak, StandardCopyOption.REPLACE_EXISTING);
 		} catch (IOException e) {
-			// Best effort: the profile is unusable either way, and failing to preserve a
-			// copy of it must not stop the player from getting a working empty profile.
+			// The player still gets a working empty profile, but the unreadable file is now
+			// sitting where the next save would land, so the caller has to be told: saving
+			// over it would destroy the only copy of vaults we merely could not parse.
+			p.backupFailed = true;
 		}
 
-		VaultProfile p = new VaultProfile();
-		p.wasCorrupt = true;
 		return p;
 	}
 

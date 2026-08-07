@@ -71,6 +71,28 @@ class ProfileStoreTest {
         VaultProfile p = ProfileStore.load(f);
         assertTrue(p.entries.isEmpty());
         assertTrue(Files.exists(dir.resolve("s.json.bak")));
+        assertFalse(p.backupFailed, "the backup succeeded, so nothing should claim otherwise");
+    }
+
+    /**
+     * A backup that could not be made leaves the original where it is -- the load has to say so,
+     * because a caller that assumed the file had been moved aside would save an empty profile
+     * over the only surviving copy of the player's vaults.
+     */
+    @Test void failedBackupIsReportedAndLeavesTheOriginalIntact() throws IOException {
+        Path f = dir.resolve("s.json");
+        Files.writeString(f, "{not json!!");
+
+        // A non-empty directory cannot be replaced by a move, so this fails the move the same
+        // way a permission problem or a full disk would, without needing either.
+        Path bak = dir.resolve("s.json.bak");
+        Files.createDirectory(bak);
+        Files.writeString(bak.resolve("occupied"), "x");
+
+        VaultProfile p = ProfileStore.load(f);
+        assertTrue(p.wasCorrupt);
+        assertTrue(p.backupFailed, "a backup that did not happen must be reported");
+        assertEquals("{not json!!", Files.readString(f), "the only copy of the profile is gone");
     }
 
     @Test void corruptLoadIsFlaggedButMissingFileIsNot() throws IOException {
@@ -136,6 +158,24 @@ class ProfileStoreTest {
         VaultProfile p = ProfileStore.load(f);
         assertEquals(1, p.entries.size());
         assertEquals(5, p.nextId());
+    }
+
+    /**
+     * The format stamp is what a future reader will branch on, so it has to reach disk -- and a
+     * profile written before the field existed has to read back as the version it actually is.
+     */
+    @Test void formatVersionIsWrittenAndAbsenceMeansVersionOne() throws IOException {
+        Path f = dir.resolve("s.json");
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+        ProfileStore.save(f, p);
+
+        assertEquals(1, JsonParser.parseString(Files.readString(f)).getAsJsonObject()
+                .get("formatVersion").getAsInt());
+        assertEquals(1, ProfileStore.load(f).formatVersion);
+
+        Files.writeString(f, "{\"entries\":[{\"id\":1}]}");
+        assertEquals(1, ProfileStore.load(f).formatVersion);
     }
 
     @Test void saveCreatesMissingParentDirectories() {

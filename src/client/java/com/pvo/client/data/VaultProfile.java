@@ -5,6 +5,16 @@ import java.util.List;
 
 /** The full set of a player's vaults, as persisted to disk. */
 public class VaultProfile {
+	/** The format this code writes. Raise it only alongside a reader that handles the old shape. */
+	public static final int CURRENT_FORMAT_VERSION = 1;
+
+	/**
+	 * Which revision of the profile format this file is. Written on every save; a file from
+	 * before the stamp existed leaves this initialiser untouched, which is correct -- version 1
+	 * is exactly the shape those files have.
+	 */
+	public int formatVersion = CURRENT_FORMAT_VERSION;
+
 	public List<VaultEntry> entries = new ArrayList<>();
 
 	/**
@@ -20,6 +30,14 @@ public class VaultProfile {
 	 * was absent. Not persisted -- it describes one load, not the profile.
 	 */
 	public transient boolean wasCorrupt;
+
+	/**
+	 * True when {@link #wasCorrupt} is set but the {@code .bak} move failed, so the unreadable
+	 * file is still sitting at the profile path. Not persisted -- it describes one load. Callers
+	 * must not save over that path: the file is the player's only copy of their vaults, and
+	 * unreadable to us is not the same as unrecoverable to them.
+	 */
+	public transient boolean backupFailed;
 
 	/** Next unused id: never reuses one, even after the entry holding it is deleted. */
 	public int nextId() {
