@@ -68,5 +68,56 @@ class CommandMatcherTest {
         assertTrue(CommandMatcher.match("pv 1", null).isEmpty());
     }
 
+    /**
+     * The wire form keeps the command the player actually wrote. Lowercasing it -- which
+     * {@link CommandMatcher#normalize} does, because comparison must be case insensitive -- would
+     * send "pv myvault" for a vault named MyVault, and servers with case sensitive arguments
+     * would reject it.
+     */
+    @Test void forSendingPreservesCase() {
+        assertEquals("pv MyVault", CommandMatcher.forSending("pv MyVault"));
+        assertEquals("PV MyVault", CommandMatcher.forSending("/PV MyVault"));
+    }
+
+    /**
+     * Inner spacing is preserved too, and not only for tidiness: a quoted argument may contain
+     * runs of spaces that are part of the value, and collapsing them corrupts it.
+     */
+    @Test void forSendingPreservesInnerSpacing() {
+        assertEquals("pv open \"My  Vault\"", CommandMatcher.forSending("pv open \"My  Vault\""));
+        assertEquals("pv   2", CommandMatcher.forSending("  pv   2  "));
+    }
+
+    /** sendCommand must never receive a slash; exactly one is stripped, as normalize does. */
+    @Test void forSendingStripsOneLeadingSlashAndTrims() {
+        assertEquals("pv 2", CommandMatcher.forSending("/pv 2"));
+        assertEquals("pv 2", CommandMatcher.forSending("  /  pv 2  "));
+        assertEquals("/pv 2", CommandMatcher.forSending("//pv 2"));
+        assertEquals("pv 2", CommandMatcher.forSending("\t/pv 2\n"));
+    }
+
+    /** Commands are user-editable free text and may be absent from the JSON entirely. */
+    @Test void forSendingHandlesNullAndBlank() {
+        assertEquals("", CommandMatcher.forSending(null));
+        assertEquals("", CommandMatcher.forSending("   "));
+        assertEquals("", CommandMatcher.forSending("/"));
+        assertEquals("", CommandMatcher.forSending("/   "));
+    }
+
+    /**
+     * The two forms must still agree on what they are talking about: whatever is sent, fed back
+     * through normalize, has to match the stored entry -- otherwise the mod's own send would not
+     * arm a capture.
+     */
+    @Test void whatIsSentStillMatchesTheEntryItCameFrom() {
+        VaultProfile p = new VaultProfile();
+        p.createNext();
+        p.byId(1).command = "/PV  MyVault";
+
+        String wire = CommandMatcher.forSending(p.byId(1).command);
+        assertEquals("PV  MyVault", wire);
+        assertEquals(OptionalInt.of(1), CommandMatcher.match(wire, p));
+    }
+
     private static OptionalInt toOpt(OptionalInt o) { return o; }
 }

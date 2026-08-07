@@ -40,6 +40,37 @@ public final class CommandMatcher {
 	}
 
 	/**
+	 * The command as it goes on the wire: leading slash removed, case and spacing preserved.
+	 *
+	 * <p>Distinct from {@link #normalize} on purpose. Normalizing exists to make comparison
+	 * case and whitespace insensitive, and those same reductions are wrong on the way out:
+	 * lowercasing would send {@code pv myvault} for a vault called {@code MyVault}, and
+	 * collapsing whitespace runs would corrupt a quoted argument that legitimately contains
+	 * them. What the player wrote is what gets sent.
+	 *
+	 * <p>Sending the unreduced form does not cost a capture: matching normalizes both the sent
+	 * command and the stored one, so a mixed-case send still arms its own vault.
+	 *
+	 * @param raw the stored command, which may be null or carry a leading slash
+	 * @return a command safe to hand to {@code sendCommand}, never null and never slash-prefixed
+	 */
+	public static String forSending(String raw) {
+		if (raw == null) {
+			return "";
+		}
+
+		String s = raw.trim();
+
+		if (s.startsWith("/")) {
+			// Trimmed again for the same reason normalize does it: "/ pv 2" would otherwise
+			// keep the space the slash was hiding.
+			s = s.substring(1).trim();
+		}
+
+		return s;
+	}
+
+	/**
 	 * Finds the vault whose command the player just sent, comparing normalized forms
 	 * for full equality -- never by prefix, so "pvx 1" does not match "pv 1". First
 	 * match in entry order wins.

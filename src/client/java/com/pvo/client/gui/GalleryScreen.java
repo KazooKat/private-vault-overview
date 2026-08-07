@@ -423,7 +423,9 @@ public class GalleryScreen extends Screen {
 
 	/** Closes the gallery and sends the vault's command, so the container opens over the world. */
 	private void runVault(VaultEntry entry) {
-		String command = CommandMatcher.normalize(entry.command);
+		// forSending, not normalize: the latter lowercases and collapses whitespace for
+		// comparison, which would put "pv myvault" on the wire for a vault called MyVault.
+		String command = CommandMatcher.forSending(entry.command);
 
 		onClose();
 
@@ -435,7 +437,7 @@ public class GalleryScreen extends Screen {
 		ClientPacketListener connection = minecraft.getConnection();
 
 		if (connection != null) {
-			// normalize() has already stripped any slash the player typed; sendCommand must
+			// forSending() has already stripped any slash the player typed; sendCommand must
 			// not receive one.
 			connection.sendCommand(command);
 		}
