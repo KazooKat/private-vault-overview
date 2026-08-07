@@ -437,8 +437,8 @@ public class GalleryScreen extends Screen {
 		ClientPacketListener connection = minecraft.getConnection();
 
 		if (connection != null) {
-			// forSending() has already stripped any slash the player typed; sendCommand must
-			// not receive one.
+			// forSending() has stripped the one leading slash a player usually types; a
+			// deliberate second one survives, which is what servers using "//" expect.
 			connection.sendCommand(command);
 		}
 	}

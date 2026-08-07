@@ -1,26 +1,341 @@
 package com.pvo.client.gui;
 
+import com.pvo.client.data.CommandMatcher;
+import com.pvo.client.data.ProfileManager;
+import com.pvo.client.data.VaultEntry;
+
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /**
- * Placeholder so the gallery's edit and create paths compile and can be opened. The real editor
- * -- name, command and icon fields -- lands in task 8, which replaces this class wholesale.
+ * The editor for one vault: its name, the command that opens it, its icon, whether it is
+ * bookmarked, and the way to delete it.
  *
- * <p>Deliberately does nothing but open and close: it exists to prove the wiring, not to edit
- * anything. Escape returns to the game.
+ * <p>Edits are written straight through to the {@link VaultEntry} as they are typed and saved on
+ * the way out, so there is no separate model to keep in step and nothing to lose by taking a
+ * detour through {@link IconPickerScreen}. The entry is looked up by id on every use rather than
+ * held: the profile can be replaced underneath this screen -- a disconnect swaps it -- and a held
+ * reference would go on editing an entry nobody can see.
  */
 public class EditVaultScreen extends Screen {
+	private static final int COL_W = 200;
+	private static final int ROW_H = 20;
+
+	/** Room for a caption line above a field: one line of text plus a pixel of air. */
+	private static final int LABEL_H = 11;
+
+	private static final int GAP = 8;
+
+	/** Delete and Done share the column, split down the middle. */
+	private static final int HALF_W = (COL_W - GAP) / 2;
+
+	/** Name caption + box, command caption + box, icon, bookmark, then the two-up bottom row. */
+	private static final int BLOCK_H = (LABEL_H + ROW_H) * 2 + (ROW_H + GAP) * 3 + GAP;
+
+	/** Clear of the title, and never so high that the block runs off a short window. */
+	private static final int MIN_TOP = 34;
+
+	private static final int MAX_NAME_LEN = 64;
+
+	/** Vanilla's own chat/command limit; a longer command could not be sent anyway. */
+	private static final int MAX_COMMAND_LEN = 256;
+
+	// ARGB, always 0xFF-prefixed: a bare RGB renders fully transparent.
+	private static final int COL_TITLE = 0xFFFFFFFF;
+	private static final int COL_LABEL = 0xFFA0A0A0;
+
 	private final int entryId;
+
+	/** Held only so {@link #setInitialFocus()} can hand focus to it. */
+	private EditBox nameBox;
+
+	private Button bookmarkButton;
+	private Button deleteButton;
+
+	/** True once Delete has been clicked once: the next click on it is the one that deletes. */
+	private boolean deleteArmed;
+
+	// Laid out in init(), read by extractRenderState, so the captions cannot drift from the
+	// fields they caption.
+	private int left;
+	private int nameLabelY;
+	private int commandLabelY;
+	private int iconRowY;
+
+	/** The preview stack and the icon id it was resolved from, so it is rebuilt only on a change. */
+	private String previewId;
+	private ItemStack previewStack = ItemStack.EMPTY;
 
 	public EditVaultScreen(int entryId) {
 		super(Component.literal("Edit Vault"));
 		this.entryId = entryId;
 	}
 
-	/** The vault being edited. Unused until task 8 fills this screen in. */
+	/** The vault being edited. */
 	public int entryId() {
 		return entryId;
+	}
+
+	/**
+	 * The entry this screen edits, or {@code null} if it is gone -- deleted, or carried off by a
+	 * profile swap. Looked up fresh every time; see the class comment.
+	 */
+	private VaultEntry entry() {
+		return ProfileManager.current().byId(entryId);
+	}
+
+	// ---------------------------------------------------------------- layout
+
+	@Override
+	protected void init() {
+		VaultEntry entry = entry();
+
+		// No widgets for a vault that is not there. tick() takes it from here rather than
+		// switching screens mid-init, which would re-enter Gui.setScreen underneath itself.
+		// The stale references are dropped too: init() runs again on a resize, and focusing or
+		// relabelling a widget that is no longer a child of this screen helps nobody.
+		if (entry == null) {
+			nameBox = null;
+			bookmarkButton = null;
+			deleteButton = null;
+			return;
+		}
+
+		deleteArmed = false;
+
+		left = (width - COL_W) / 2;
+		int y = Math.max(MIN_TOP, (height - BLOCK_H) / 2);
+
+		nameLabelY = y;
+		y += LABEL_H;
+		nameBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Name"));
+		nameBox.setMaxLength(MAX_NAME_LEN);
+		// Value before responder, deliberately: setValue runs the responder, and seeding the box
+		// from the entry must not count as an edit of it.
+		nameBox.setValue(entry.displayName == null ? "" : entry.displayName);
+		nameBox.setResponder(this::onNameTyped);
+		addRenderableWidget(nameBox);
+		y += ROW_H + GAP;
+
+		commandLabelY = y;
+		y += LABEL_H;
+		EditBox commandBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Command"));
+		commandBox.setMaxLength(MAX_COMMAND_LEN);
+		commandBox.setValue(displayCommand(entry.command));
+		commandBox.setResponder(this::onCommandTyped);
+		addRenderableWidget(commandBox);
+		y += ROW_H + GAP;
+
+		iconRowY = y;
+		// No field for this one: coming back from the picker re-runs init() -- Gui.setScreen calls
+		// repositionElements on an already-initialised screen, which rebuilds every widget -- so
+		// the label is rebuilt from the entry rather than patched in place.
+		addRenderableWidget(Button.builder(iconLabel(entry), b -> openIconPicker())
+				.bounds(left, y, COL_W, ROW_H)
+				.build());
+		y += ROW_H + GAP;
+
+		bookmarkButton = Button.builder(bookmarkLabel(entry), b -> toggleBookmark())
+				.bounds(left, y, COL_W, ROW_H)
+				.build();
+		addRenderableWidget(bookmarkButton);
+		y += ROW_H + GAP;
+
+		deleteButton = Button.builder(deleteLabel(), b -> onDelete())
+				.bounds(left, y, HALF_W, ROW_H)
+				.build();
+		addRenderableWidget(deleteButton);
+
+		addRenderableWidget(Button.builder(Component.literal("Done"), b -> done())
+				.bounds(left + COL_W - HALF_W, y, HALF_W, ROW_H)
+				.build());
+	}
+
+	/**
+	 * Focuses the name box.
+	 *
+	 * <p>Overridden rather than called from {@link #init()} because the base class runs this
+	 * <em>after</em> init and would otherwise tab-navigate over whatever init had focused -- and
+	 * because the base implementation focuses nothing at all when the screen was opened by mouse,
+	 * which would leave the first keystroke going nowhere.
+	 */
+	@Override
+	protected void setInitialFocus() {
+		if (nameBox != null) {
+			setInitialFocus((GuiEventListener) nameBox);
+		}
+	}
+
+	// ---------------------------------------------------------------- editing
+
+	private void onNameTyped(String typed) {
+		VaultEntry entry = entry();
+
+		if (entry != null) {
+			entry.displayName = typed;
+		}
+	}
+
+	private void onCommandTyped(String typed) {
+		VaultEntry entry = entry();
+
+		if (entry != null) {
+			// forSending, never normalize: normalizing is for comparison and would lowercase the
+			// command and collapse its spacing on the way into storage, so a vault opened by
+			// "pv MyVault" would be stored -- and later sent -- as "pv myvault".
+			entry.command = CommandMatcher.forSending(typed);
+		}
+	}
+
+	/**
+	 * The stored command as it is shown in the box: with the slash the player would type, because
+	 * a command field holding a bare {@code pv 2} reads like a mistake. Blank stays blank -- a lone
+	 * slash would look like a command and match nothing.
+	 */
+	private static String displayCommand(String stored) {
+		String bare = CommandMatcher.forSending(stored);
+		return bare.isEmpty() ? "" : "/" + bare;
+	}
+
+	private void toggleBookmark() {
+		VaultEntry entry = entry();
+
+		if (entry == null) {
+			return;
+		}
+
+		entry.bookmarked = !entry.bookmarked;
+		bookmarkButton.setMessage(bookmarkLabel(entry));
+	}
+
+	private void openIconPicker() {
+		minecraft.gui.setScreen(new IconPickerScreen(entryId, this));
+	}
+
+	/**
+	 * Delete, on the second click. The first only arms it and says so on the button, so a stray
+	 * click on a vault's editor cannot lose the vault.
+	 */
+	private void onDelete() {
+		if (!deleteArmed) {
+			deleteArmed = true;
+			deleteButton.setMessage(deleteLabel());
+			return;
+		}
+
+		ProfileManager.current().delete(entryId);
+		// The cache is keyed by entry id and ids are never reused within a profile, but a stale
+		// decode would still sit there for the rest of the session.
+		ProfileManager.invalidateDecodeCache(entryId);
+		ProfileManager.saveCurrent();
+		minecraft.gui.setScreen(new GalleryScreen());
+	}
+
+	/** Saves and returns to the gallery. Also what Escape does; see {@link #onClose()}. */
+	private void done() {
+		ProfileManager.saveCurrent();
+		minecraft.gui.setScreen(new GalleryScreen());
+	}
+
+	/**
+	 * Escape is Done, not cancel: every keystroke has already been written to the entry, so there
+	 * is nothing left to discard and leaving without saving would only lose the edit.
+	 */
+	@Override
+	public void onClose() {
+		done();
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+
+		// The vault went away underneath us -- a disconnect swapped the profile out. Nothing here
+		// still refers to anything, so leave rather than sit on a screen full of dead widgets.
+		if (entry() == null) {
+			minecraft.gui.setScreen(new GalleryScreen());
+		}
+	}
+
+	// ---------------------------------------------------------------- labels
+
+	private static Component iconLabel(VaultEntry entry) {
+		String id = entry.iconItemId;
+		return Component.literal("Icon: " + (id == null || id.isBlank() ? "none" : id));
+	}
+
+	private static Component bookmarkLabel(VaultEntry entry) {
+		// Spelled out rather than drawn with a box/star pair: the gallery's ★ is one glyph this
+		// mod already leans on, and an unchecked-box glyph the font may not carry would show as
+		// tofu on the one control whose whole job is to be readable at a glance.
+		return Component.literal("Bookmarked: " + (entry.bookmarked ? "Yes" : "No"));
+	}
+
+	private Component deleteLabel() {
+		return deleteArmed
+				? Component.literal("Confirm delete?").withStyle(ChatFormatting.RED)
+				: Component.literal("Delete");
+	}
+
+	// ---------------------------------------------------------------- rendering
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
+		super.extractRenderState(g, mouseX, mouseY, a);
+
+		VaultEntry entry = entry();
+
+		if (entry == null) {
+			// One or two frames at most: tick() is already on its way back to the gallery.
+			g.centeredText(font, Component.literal("This vault is gone"), width / 2, height / 2, COL_TITLE);
+			return;
+		}
+
+		String name = entry.displayName == null || entry.displayName.isBlank() ? "Vault" : entry.displayName;
+		g.centeredText(font, font.plainSubstrByWidth(name, width - 20), width / 2, 14, COL_TITLE);
+
+		g.text(font, "Name", left, nameLabelY, COL_LABEL);
+		g.text(font, "Command", left, commandLabelY, COL_LABEL);
+
+		// The chosen icon, drawn beside its button: the id alone is a poor preview of an item.
+		g.item(previewFor(entry), left - 20, iconRowY + 2);
+	}
+
+	/**
+	 * The icon stack for the entry, re-resolved only when the id changes.
+	 *
+	 * <p>{@code BuiltInRegistries.ITEM} is a {@code DefaultedRegistry}: {@code getValue} answers an
+	 * unknown id with {@code minecraft:air}, never null, so {@code containsKey} is the only honest
+	 * way to ask whether an id names a real item -- exactly as the gallery does it.
+	 */
+	private ItemStack previewFor(VaultEntry entry) {
+		String id = entry.iconItemId == null ? "" : entry.iconItemId;
+
+		if (id.equals(previewId)) {
+			return previewStack;
+		}
+
+		Identifier parsed = Identifier.tryParse(id);
+
+		if (parsed == null || !BuiltInRegistries.ITEM.containsKey(parsed)) {
+			previewStack = new ItemStack(Items.CHEST);
+		} else {
+			Item item = BuiltInRegistries.ITEM.getValue(parsed);
+			previewStack = new ItemStack(item);
+		}
+
+		previewId = id;
+		return previewStack;
 	}
 
 	@Override

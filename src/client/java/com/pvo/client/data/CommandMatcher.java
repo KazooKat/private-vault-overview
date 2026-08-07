@@ -52,7 +52,9 @@ public final class CommandMatcher {
 	 * command and the stored one, so a mixed-case send still arms its own vault.
 	 *
 	 * @param raw the stored command, which may be null or carry a leading slash
-	 * @return a command safe to hand to {@code sendCommand}, never null and never slash-prefixed
+	 * @return a command safe to hand to {@code sendCommand}: never null, with one leading slash
+	 *         stripped. Exactly one -- {@code //pv 2} comes back as {@code /pv 2}, because a
+	 *         second slash is part of the command name on servers that use one
 	 */
 	public static String forSending(String raw) {
 		if (raw == null) {
