@@ -156,9 +156,26 @@
 
 ---
 
+### Task 10: Tile size setting
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/gui/TileLayout.java`, `src/client/java/com/pvo/client/gui/GalleryScreen.java`, `src/client/java/com/pvo/client/gui/SettingsScreen.java`, `src/client/java/com/pvo/client/data/VaultProfile.java`
+- Test: `src/test/java/com/pvo/gui/TileLayoutTest.java`, `src/test/java/com/pvo/data/ProfileStoreTest.java`
+
+**Interfaces:**
+- `VaultProfile` += `public int tileCell = 12;` (valid: 12/15/18; absent-key default 12; round-trip test; a helper `int effectiveTileCell()` clamps anything else to 12).
+- `TileLayout`: parametrize geometry on the cell pitch. Keep the existing static constants as the 12-px defaults for compatibility, but layout entry points gain a `cell` parameter (or a small `TileLayout.Metrics of(int cell)` value object — implementer's structural call, MC-free either way): `TILE_W = 16 + 9*cell`, tile height/grid origin derive from the SAME formulas currently hardcoded (read them, don't invent: header band and paddings stay fixed-px, only cell-derived spans scale). All existing tests keep passing with cell=12; add tests for 15/18 (wrap, hit, insertionIndex at each pitch).
+- GalleryScreen: read `profile.effectiveTileCell()` once per frame; item scale = `cell / 16f`; count-digit and zone geometry that derives from TILE_W/CELL follows automatically — audit any remaining hardcoded 12/124/0.75 literals and route them through the metrics. Star/pencil zones stay 12×12 fixed (targets, not content).
+- SettingsScreen: cycling button "Tile size: Small/Medium/Large" (12→15→18→12), writes `tileCell`, relabel via the existing toggle helper pattern.
+
+- [ ] **Step 1: Failing tests** (profile field round-trip/absent/clamp; TileLayout at 15 and 18: wrap width, contentHeight, insertionIndex end-slot). **Step 2-3: RED → implement → green (all existing TileLayout tests must still pass unmodified at cell=12). Step 4: screens wiring. Step 5: Full suite + build + gametest green + visual check at Large via temp phase (read PNG: items crisp at 18px, no overlap). Step 6: Commit** `feat: tile size setting`
+
+---
+
 ## Execution notes
 
-- Task 1 first; 2-7 sequential, then 9 (ender chest — touches GalleryScreen/SettingsScreen so it follows them), then 8 (gametest) LAST. Tasks 3/4/5/6/7/9 all touch GalleryScreen — never parallelize.
+- Task 1 first; 2-7 sequential, then 9 (ender chest), then 10 (tile size — parametrizes the geometry everything else draws through, so it goes after all other GalleryScreen work), then 8 (gametest) LAST. Tasks 3/4/5/6/7/9/10 all touch GalleryScreen — never parallelize.
+- Task 8 addition for tile size: (i) settings cycle to Large, screenshot the gallery at 18px cells.
 - Task 8's gametest additions must also cover the ender tile: (h) ender section renders (screenshot), typed `ec` arms + captures into it, settings toggle hides it.
 - GalleryScreen is growing: if any task pushes it past ~600 lines, extract a `TileRenderer` helper rather than inlining more — note it in the report, don't restructure beyond that.
 - Release after final review: version bump to 1.1.0 in gradle.properties happens at release time (controller does it), not in a task.
