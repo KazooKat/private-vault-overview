@@ -137,8 +137,26 @@
 
 ---
 
+### Task 9: Ender chest tile
+
+**Files:**
+- Modify: `src/client/java/com/pvo/client/data/VaultProfile.java`, `src/client/java/com/pvo/client/data/CommandMatcher.java` or `AutoAdd.java` (matching), `src/client/java/com/pvo/client/capture/CaptureGlue.java`, `src/client/java/com/pvo/client/gui/GalleryScreen.java`, `src/client/java/com/pvo/client/gui/SettingsScreen.java`
+- Test: `src/test/java/com/pvo/data/ProfileStoreTest.java` (+ matching tests wherever the alias logic lands)
+
+**Interfaces:**
+- `VaultProfile` += `public VaultEntry enderChest = null;` (lazily created) and `public boolean showEnderChest = true;`. Helper `VaultEntry enderChestEntry()` — creates-on-first-access with id `-100` (sentinel outside normal id space; document it), name "Ender Chest", command "ec", icon `minecraft:ender_chest`, and returns it. Persisted as its own JSON key (Gson handles the field automatically); round-trip + absent-key-defaults tests required. The ender entry is exempt from `delete()`, `orderedIds()`, auto-add, and `nextId()` (verify by reading those — they operate on `entries`, which never contains it; assert in a test that `byId(-100)` misses so no code path confuses it).
+- Matching: sent command arms the ender capture when `normalize(sent)` equals any of: `normalize(enderChest.command)`, `"ec"`, `"enderchest"`. MC-free (extend the existing matcher surface, e.g. `CommandMatcher.matchWithEnder(sent, profile) -> OptionalInt` returning -100 for ender hits, or an equivalent shape — keep `match` itself untouched for normal entries and test the new path incl. "vault entries win over ender aliases when a user configured a colliding command").
+- CaptureGlue: ender hit arms with entryId -100; commit path resolves -100 → `profile.enderChestEntry()` instead of `byId` (one branch; everything else identical — snapshot, rows, lastSeen, decode-cache invalidation keyed by -100 works as-is since the cache is id-keyed).
+- GalleryScreen: when `showEnderChest`, an "Ender Chest" section renders ABOVE favorites containing exactly the ender tile (reuse the section-label machinery in TileLayout — pass it as a third id list, or prepend a one-tile section; keep TileLayout MC-free and unit-test the new section's placement). Tile renders/hovers/clicks exactly like a vault tile (click sends `enderChest.command` verbatim; star/pencil zones: pencil opens EditVaultScreen(-100) — EditVaultScreen's `byId` lookup must resolve -100 via `enderChestEntry()` too, with Delete hidden or disabled for it; NO star (bookmarking it is meaningless — it's already pinned; omit the zone).
+- SettingsScreen: add toggle "Ender chest tile: On/Off" → `showEnderChest`.
+
+- [ ] **Step 1: Failing tests** (profile round-trip of enderChest + showEnderChest; absent-key defaults; enderChestEntry lazy-create idempotent; alias matching incl. collision precedence; TileLayout ender section placement). **Step 2-3: RED → implement pure parts → green. Step 4: wire glue + screens. Step 5: Full suite + build + boot. Step 6: Commit** `feat: pinned ender chest tile`
+
+---
+
 ## Execution notes
 
-- Task 1 first; 2-7 sequential (Tasks 3/4/5/6/7 all touch GalleryScreen — do not parallelize); 8 last.
+- Task 1 first; 2-7 sequential, then 9 (ender chest — touches GalleryScreen/SettingsScreen so it follows them), then 8 (gametest) LAST. Tasks 3/4/5/6/7/9 all touch GalleryScreen — never parallelize.
+- Task 8's gametest additions must also cover the ender tile: (h) ender section renders (screenshot), typed `ec` arms + captures into it, settings toggle hides it.
 - GalleryScreen is growing: if any task pushes it past ~600 lines, extract a `TileRenderer` helper rather than inlining more — note it in the report, don't restructure beyond that.
 - Release after final review: version bump to 1.1.0 in gradle.properties happens at release time (controller does it), not in a task.

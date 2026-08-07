@@ -110,7 +110,8 @@ Seven additions, user-clarified:
 7. **State visuals**: never-seen = red-shaded (dark-red tile tint, red cells, red NO DATA text); seen-but-empty = normal empty slot grid, no watermark (user chose no label); seen-with-items unchanged.
 8. **Hold-Shift counts** (added mid-build): holding Left Shift while the gallery is open shows the per-cell count digits regardless of the `showStackNumbers` setting (counts render when `showStackNumbers || leftShiftHeld`). Release hides them again (unless the setting is on).
 9. **Vault item search** (added mid-build): search bar in the gallery title bar. Non-empty query: cells whose item matches (id path OR display name, case-insensitive contains) get a highlight outline; non-matching cells are dimmed with a dark overlay. Empty query = normal render. Typing in the search box must not trigger the gallery-close keybind.
-10. **Quick-bookmark on tile** (added mid-build): on tile hover, a star button sits next to the pencil edit button — gold ★ when bookmarked, gray when not; click toggles `bookmarked` + saves (tile moves between sections immediately). EditVaultScreen's toggle stays too.
+10. **Ender chest tile** (added mid-build): a special pinned tile for the ender chest, rendered first in the gallery (its own "Ender Chest" mini-section above favorites). Stored as a dedicated `VaultProfile.enderChest` entry (NOT in `entries` — exempt from delete/sort/auto-add). Click sends its command (default `ec`, editable); capture arms when the typed/sent command normalizes to `ec`, `enderchest`, or the configured custom command. Settings toggle "Ender chest tile: On/Off" (default On). Same capture/render pipeline as normal vaults.
+11. **Quick-bookmark on tile** (added mid-build): on tile hover, a star button sits next to the pencil edit button — gold ★ when bookmarked, gray when not; click toggles `bookmarked` + saves (tile moves between sections immediately). EditVaultScreen's toggle stays too.
 
 ## Decisions log
 
