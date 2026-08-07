@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -51,6 +52,19 @@ public class GalleryScreen extends Screen {
 	/** Air either side of a title-bar button's label, and between two of them. */
 	private static final int BUTTON_PAD = 10;
 	private static final int BUTTON_GAP = 4;
+
+	/** How wide the search box would like to be. It gives up whatever the bar cannot spare. */
+	private static final int SEARCH_W = 120;
+
+	/**
+	 * Narrower than this and a query cannot be read back, so the heading gives up its space first;
+	 * see {@link #addSearchBox}. Vanilla clamps the GUI scale so the screen is never under 320
+	 * wide, and at 320 there is room for the full {@link #SEARCH_W} even with the heading shown.
+	 */
+	private static final int SEARCH_MIN_W = 60;
+
+	/** As long as the icon picker's, and for the same reason: no real query is anywhere near it. */
+	private static final int MAX_QUERY_LEN = 64;
 
 	/**
 	 * How far the cursor may wander between press and release and still count as a click rather
@@ -123,6 +137,16 @@ public class GalleryScreen extends Screen {
 	/** The insertion marker: gold, the colour this gallery already uses for "this one". */
 	private static final int COL_INSERT_BAR = 0xFFFFD700;
 
+	/** A cell the search found. The same gold, in its third role: "this one, here". */
+	private static final int COL_SEARCH_HIT = 0xFFFFD700;
+
+	/**
+	 * Laid over a cell the search did not find. Translucent black rather than a colour, so it reads
+	 * as turned down over any item sprite, and it really does blend -- {@code GuiGraphicsExtractor.fill}
+	 * draws on {@code RenderPipelines.GUI}, whose colour target is {@code BlendFunction.TRANSLUCENT}.
+	 */
+	private static final int COL_SEARCH_MISS = 0xB0000000;
+
 	// A vault nobody has opened yet is drawn in red throughout -- background, cells and watermark
 	// alike -- so "there is nothing here to show you" reads at a glance across a full gallery
 	// rather than only from the small grey watermark it used to be. The hover pair keeps the same
@@ -138,6 +162,26 @@ public class GalleryScreen extends Screen {
 	 * cached stack, and two vaults sharing an icon share one stack.
 	 */
 	private final Map<String, ItemStack> iconCache = new HashMap<>();
+
+	/**
+	 * Item registry paths, memoised on the item itself. Items are registry singletons, so this is
+	 * bounded by the number of distinct items the player's vaults hold between them.
+	 *
+	 * <p>Worth caching where the icons' string key is not: this is asked once per filled cell per
+	 * frame while a search is running, and a full gallery is a few hundred cells.
+	 */
+	private final Map<Item, String> idPathCache = new HashMap<>();
+
+	private EditBox searchBox;
+
+	/**
+	 * What is in the search box. Kept out of the widget so a window resize, which rebuilds every
+	 * widget, does not silently drop the filter the player is looking at.
+	 */
+	private String query = "";
+
+	/** False when the bar was too narrow to hold the heading and a usable search box both. */
+	private boolean titleFits = true;
 
 	private int scrollY;
 
@@ -171,7 +215,8 @@ public class GalleryScreen extends Screen {
 	// ---------------------------------------------------------------- layout
 
 	/**
-	 * Builds the title bar's two buttons: the sort-mode toggle and Settings.
+	 * Builds the title bar: the search box on the left, the sort-mode toggle and Settings on the
+	 * right.
 	 *
 	 * <p>Real widgets rather than more hand-tested zones, unlike the tiles': they sit in the title
 	 * bar, outside the scissored viewport the tile hit-testing is written against, and
@@ -192,15 +237,67 @@ public class GalleryScreen extends Screen {
 		// Sized from the longer of the two labels rather than from a constant, so the button
 		// cannot end up narrower than the word it has to show after a relabel.
 		int sortW = Math.max(font.width(sortText(false)), font.width(sortText(true))) + BUTTON_PAD;
+		int sortX = width - SETTINGS_W - TileLayout.GAP - BUTTON_GAP - sortW;
+
+		// First, so Tab walks the bar left to right.
+		addSearchBox(sortX - BUTTON_GAP);
 
 		addRenderableWidget(Button.builder(Component.literal(sortText(ProfileManager.current().customSort)),
 						this::toggleSort)
-				.bounds(width - SETTINGS_W - TileLayout.GAP - BUTTON_GAP - sortW, 0, sortW, TITLE_BAR_H)
+				.bounds(sortX, 0, sortW, TITLE_BAR_H)
 				.build());
 
 		addRenderableWidget(Button.builder(Component.literal("Settings"), b -> openSettings())
 				.bounds(width - SETTINGS_W - TileLayout.GAP, 0, SETTINGS_W, TITLE_BAR_H)
 				.build());
+	}
+
+	/**
+	 * The search box, in the title bar beside the heading.
+	 *
+	 * <p><strong>In the bar and not below it</strong>, which is not a cosmetic choice: the bar's
+	 * background is filled before {@code super.extractRenderState} draws the widgets, so the tiles
+	 * -- drawn after that -- paint over anything the widget layer put below {@link #TITLE_BAR_H}. A
+	 * widget down there would be invisible. See the fill in {@link #extractRenderState}.
+	 *
+	 * <p>The heading yields its place first when the bar is tight: a search box too narrow to read
+	 * a query back in is useless, whereas the word "Vaults" above a screen full of vault tiles is
+	 * decoration. In practice it never comes to that -- see {@link #SEARCH_MIN_W} -- but the bar
+	 * has three things in it now and only one of them can be the one that breaks.
+	 *
+	 * @param rightLimit the x the box must stop before, which is the sort button's left edge less
+	 *                   the gap between them
+	 */
+	private void addSearchBox(int rightLimit) {
+		int afterTitle = TileLayout.GAP + font.width(getTitle()) + BUTTON_GAP;
+		titleFits = rightLimit - afterTitle >= SEARCH_MIN_W;
+
+		int x = titleFits ? afterTitle : TileLayout.GAP;
+		int w = Math.clamp(rightLimit - x, SEARCH_MIN_W, SEARCH_W);
+
+		searchBox = new EditBox(font, x, 0, w, TITLE_BAR_H, Component.literal("Search"));
+		searchBox.setMaxLength(MAX_QUERY_LEN);
+		searchBox.setHint(Component.literal("Search items"));
+		// Value before responder: setValue runs the responder, and this method runs again on every
+		// resize -- with them the other way round, restoring the box would be a no-op write.
+		searchBox.setValue(query);
+		searchBox.setResponder(typed -> query = typed);
+		addRenderableWidget(searchBox);
+	}
+
+	/**
+	 * Focuses nothing.
+	 *
+	 * <p>Overridden rather than left to the base class, which focuses the first widget whenever the
+	 * screen was opened from the keyboard -- and this one always is, since it opens on a keybind.
+	 * That would drop the caret into the search box before the player asked for it, and by the rule
+	 * in {@link #keyPressed} it would also swallow the keybind that closes the gallery again, so
+	 * the key that opened the screen would type a character instead of shutting it.
+	 *
+	 * <p>The gallery is a mouse screen; Tab still reaches the box for anyone who wants it.
+	 */
+	@Override
+	protected void setInitialFocus() {
 	}
 
 	private static String sortText(boolean customSort) {
@@ -344,11 +441,18 @@ public class GalleryScreen extends Screen {
 		// The bar is filled before the widgets are drawn, not after. super.extractRenderState is
 		// what draws registered widgets, so the Settings button sitting in this bar would be
 		// painted over by a background filled afterwards -- the order here is the z-order.
+		//
+		// INVARIANT, and the price of that order: everything below runs after the widget layer, so
+		// any widget placed below TITLE_BAR_H would be painted over by the tiles and never seen.
+		// Keep every widget inside the bar. Widening the bar is the way to fit another one in.
 		g.fill(0, 0, width, TITLE_BAR_H, COL_TITLE_BAR);
 
 		super.extractRenderState(g, mouseX, mouseY, a);
 
-		g.text(font, getTitle(), TileLayout.GAP, 6, COL_TITLE_TEXT);
+		// Dropped when the search box needed its room; see addSearchBox.
+		if (titleFits) {
+			g.text(font, getTitle(), TileLayout.GAP, 6, COL_TITLE_TEXT);
+		}
 
 		// The stack under the cursor, if any. Resolved inside the scissor but shown after it,
 		// so the tooltip is not clipped to the viewport it was found in.
@@ -584,6 +688,10 @@ public class GalleryScreen extends Screen {
 		ItemStack hoveredStack = ItemStack.EMPTY;
 		Matrix3x2fStack pose = g.pose();
 
+		// Hoisted: the query cannot change partway through a frame, and the cost of every cell
+		// below is gated on it.
+		boolean searching = SearchMatcher.isActive(query);
+
 		// Laid out by rows, but stopped at the stored length: a 5-slot hopper is one row with
 		// five entries, so rows * 9 would read past the end of what was captured.
 		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
@@ -619,6 +727,20 @@ public class GalleryScreen extends Screen {
 			// single item says nothing worth the pixels, so only real stacks are labelled.
 			if (showCounts && stack.getCount() > 1) {
 				drawCount(g, cx, cy, stack.getCount());
+			}
+
+			// Last of all, so a hit's outline is not covered by its own item and a miss dims the
+			// count along with the sprite -- a bright number over a greyed-out cell would read as
+			// the one thing on the tile still asking to be looked at.
+			//
+			// Empty cells are left alone on purpose: they hold nothing to match, and COL_SLOT is
+			// already near-black, so dimming one would be a change nobody could see.
+			if (searching) {
+				if (matchesQuery(stack)) {
+					g.outline(cx, cy, TileLayout.CELL - 1, TileLayout.CELL - 1, COL_SEARCH_HIT);
+				} else {
+					g.fill(cx, cy, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_SEARCH_MISS);
+				}
 			}
 
 			if (tileHovered && new TileLayout.Rect(cx, cy, TileLayout.CELL, TileLayout.CELL).contains(mouseX, mouseY)) {
@@ -725,6 +847,32 @@ public class GalleryScreen extends Screen {
 		});
 	}
 
+	/**
+	 * Does this stack answer what is in the search box?
+	 *
+	 * <p>Only ever reached with a live query, which is what pays for it: the registry lookup and
+	 * {@code getHoverName}, the two things here that allocate, cost nothing at all while the box is
+	 * empty -- which is nearly always.
+	 */
+	private boolean matchesQuery(ItemStack stack) {
+		return SearchMatcher.matches(query, idPath(stack.getItem()), stack.getHoverName().getString());
+	}
+
+	/**
+	 * An item's registry path, from {@link #idPathCache}.
+	 *
+	 * <p>Unlike {@code iconFor}'s registry, this lookup goes the other way -- value to key -- so
+	 * the defaulted-registry trap does not apply and a null really does mean "not registered". It
+	 * cannot happen for an item that arrived by decoding a stored stack, but an empty path is a
+	 * cheaper answer than a crash mid-frame if it ever does.
+	 */
+	private String idPath(Item item) {
+		return idPathCache.computeIfAbsent(item, i -> {
+			Identifier id = BuiltInRegistries.ITEM.getKey(i);
+			return id == null ? "" : id.getPath();
+		});
+	}
+
 	// ---------------------------------------------------------------- input
 
 	@Override
@@ -740,9 +888,18 @@ public class GalleryScreen extends Screen {
 		double my = event.y();
 
 		// Left button only, and never through the title bar the viewport is scissored beneath.
+		// A press in the bar reaches the base class, which is what focuses the search box -- and
+		// which is also why clicking into the box can never start a tile drag: pressedId is only
+		// ever set past this branch, so mouseDragged and mouseReleased fall straight through.
 		if (event.button() != 0 || my < TITLE_BAR_H) {
 			return super.mouseClicked(event, doubleClick);
 		}
+
+		// A press in the gallery itself steps out of the search box, the way clicking away from a
+		// text field does everywhere else. It has to be done here: every branch below returns
+		// without reaching the base class, so nothing else would ever drop the focus -- and the
+		// close keybind would stay swallowed by a box the player has visibly left.
+		setFocused(null);
 
 		for (TileLayout.Placed p : TileLayout.layout(favoriteIds(), normalIds(), width, scrollY)) {
 			TileLayout.Rect r = onScreen(p.rect());
@@ -961,8 +1118,29 @@ public class GalleryScreen extends Screen {
 		}
 	}
 
+	/**
+	 * The gallery's own keys, and the one rule that has to come before them.
+	 *
+	 * <p>With the search box focused every key belongs to the box, checked first and without
+	 * exception. The close keybind especially: its default binding is the grave key, a printable
+	 * character, so without this the player typing "`" into the box would find the gallery shut
+	 * instead of the character typed -- and any key they rebind it to would do the same.
+	 */
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (searchBox != null && searchBox.isFocused()) {
+			// Escape is handled here rather than left to the base class, which closes the screen on
+			// it before the focused widget is ever offered it (Screen.keyPressed tests isEscape
+			// first, then dispatches). So one press empties the box and steps out of it; a second,
+			// with nothing focused, falls through below and closes the gallery as it always has.
+			if (event.isEscape()) {
+				clearSearch();
+				return true;
+			}
+
+			return super.keyPressed(event);
+		}
+
 		if (PvoClient.KEY_OPEN != null) {
 			InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(PvoClient.KEY_OPEN);
 
@@ -975,6 +1153,15 @@ public class GalleryScreen extends Screen {
 		}
 
 		return super.keyPressed(event);
+	}
+
+	/** Empties the search box and steps out of it, leaving the gallery showing everything again. */
+	private void clearSearch() {
+		// Through the widget rather than by assigning the field: setValue runs the responder, which
+		// is what writes query. Setting one without the other would leave the box and the filter
+		// disagreeing about what is being searched for.
+		searchBox.setValue("");
+		setFocused(null);
 	}
 
 	@Override
