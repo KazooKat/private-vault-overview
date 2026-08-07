@@ -26,6 +26,24 @@ loom {
 	}
 }
 
+// Creates the `gametest` source set and a `runClientGameTest` task that drives a real client
+// through the GUI. enableGameTests stays false on purpose: that is the only switch that wires a
+// game-launching run into `check`, and `gradlew build` must never open a window.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "private-vault-overview-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+// The gametest sources are not on any path `build` already walks, so they would rot unnoticed.
+// Compiling them under `check` catches that without running them.
+tasks.named("check") {
+	dependsOn tasks.named("compileGametestJava")
+}
+
 // Loom 1.17.18 already puts sourceSets.client.output on the test compile and runtime
 // classpaths, but testImplementation extends only `implementation`. Without this, a
 // client-only dependency declared on clientImplementation would be invisible to tests
