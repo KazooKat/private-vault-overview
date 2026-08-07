@@ -1,10 +1,12 @@
 package com.pvo.client.capture;
 
 import com.pvo.PrivateVaultOverview;
+import com.pvo.client.data.AutoAdd;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ItemCodecs;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
+import com.pvo.client.data.VaultProfile;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
@@ -67,8 +69,26 @@ public final class CaptureGlue {
 	public static void register(CaptureController controller) {
 		// Arm on any outgoing command that matches a configured vault. This covers the player
 		// typing it and the mod sending it on their behalf alike -- both go through sendCommand.
-		ClientSendMessageEvents.COMMAND.register(command ->
-				CommandMatcher.match(command, ProfileManager.current()).ifPresent(controller::arm));
+		ClientSendMessageEvents.COMMAND.register(command -> {
+			VaultProfile profile = ProfileManager.current();
+
+			OptionalInt matched = CommandMatcher.match(command, profile);
+			if (matched.isPresent()) {
+				controller.arm(matched.getAsInt());
+				return;
+			}
+
+			// Nothing configured opens with that command, but it may still be a vault command the
+			// mod has not been told about -- the profile's base and a number. If so the player has
+			// just told us everything a tile needs, so build one and capture this visit rather than
+			// making them open the vault a second time. A command of any other shape falls through.
+			AutoAdd.parseIndex(command, profile.effectiveCommandBase()).ifPresent(number -> {
+				VaultEntry added = AutoAdd.createFor(profile, number);
+				ProfileManager.saveCurrent();
+				controller.arm(added.id);
+				LOGGER.info("Added vault {} from a typed command", number);
+			});
+		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> controller.tick());
 
