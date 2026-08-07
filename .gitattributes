@@ -1,0 +1,8 @@
+# Normalise line endings so a checkout on Windows and one on Linux agree.
+* text=auto eol=lf
+
+# Batch files are only ever run by cmd.exe, which needs CRLF.
+*.bat text eol=crlf
+
+# The Gradle wrapper script is run by sh even on Windows (Git Bash, WSL, CI).
+gradlew text eol=lf

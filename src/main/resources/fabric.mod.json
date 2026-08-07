@@ -5,12 +5,8 @@
 	"name": "Private Vault Overview",
 	"description": "A client-side overview of your private vaults.",
 	"authors": [
-		"TODO"
+		"Vault GUI contributors"
 	],
-	"contact": {
-		"homepage": "https://example.com/",
-		"sources": "https://example.com/"
-	},
 	"license": "MIT",
 	"environment": "*",
 	"entrypoints": {
