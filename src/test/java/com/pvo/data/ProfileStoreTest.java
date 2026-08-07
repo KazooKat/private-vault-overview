@@ -514,6 +514,51 @@ class ProfileStoreTest {
         assertEquals("Ender", p.enderChestEntry().displayName, "only the id is repaired");
     }
 
+    // ------------------------------------------------------------------ tile size
+
+    /** A v1.0 file has no such key, and absence has to mean the small tiles it was drawn with. */
+    @Test void tileCellRoundTripsAndAbsenceMeansSmall() throws IOException {
+        assertEquals(12, new VaultProfile().tileCell);
+
+        Path f = dir.resolve("s.json");
+        VaultProfile p = new VaultProfile();
+        p.tileCell = 18;
+        p.createNext();
+        ProfileStore.save(f, p);
+        assertEquals(18, ProfileStore.load(f).tileCell, "the player picked large; it has to stay large");
+
+        Files.writeString(f, "{\"formatVersion\":1,\"entries\":[{\"id\":1}]}");
+        assertEquals(12, ProfileStore.load(f).tileCell, "a v1.0 file has no such key");
+    }
+
+    /**
+     * Three pitches are offered and the geometry is derived from whatever this returns, so a
+     * hand-edited file must not be able to hand the layout a zero -- which divides by nothing at
+     * all -- or a pitch wide enough that a tile no longer fits the window.
+     */
+    @Test void effectiveTileCellClampsAnythingUnsupportedToSmall() {
+        VaultProfile p = new VaultProfile();
+        assertEquals(12, p.effectiveTileCell());
+
+        p.tileCell = 15;
+        assertEquals(15, p.effectiveTileCell());
+        p.tileCell = 18;
+        assertEquals(18, p.effectiveTileCell());
+
+        for (int bad : new int[] {0, -18, 13, 11, 16, 64}) {
+            p.tileCell = bad;
+            assertEquals(12, p.effectiveTileCell(), bad + " is not a size this mod draws");
+        }
+    }
+
+    /** Small, medium, large, round again -- and anything else rejoins the cycle at small. */
+    @Test void tileSizeCyclesThroughTheThreePitches() {
+        assertEquals(15, VaultProfile.nextTileCell(12));
+        assertEquals(18, VaultProfile.nextTileCell(15));
+        assertEquals(12, VaultProfile.nextTileCell(18));
+        assertEquals(12, VaultProfile.nextTileCell(99));
+    }
+
     @Test void saveCreatesMissingParentDirectories() {
         Path f = dir.resolve("a/b/c/s.json");
         VaultProfile p = new VaultProfile();

@@ -86,12 +86,20 @@ public class GalleryScreen extends Screen {
 	 */
 	private static final int DROP_AT_END = -1;
 
-	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
-	private static final float ITEM_SCALE = 0.75f;
+	/**
+	 * An item sprite's natural size. Every mini cell draws one shrunk to the cell's own pitch, so
+	 * the item scale is {@code cell / ITEM_PX} -- 0.75 at the small size the gallery shipped with.
+	 */
+	private static final float ITEM_PX = 16f;
 
 	/**
-	 * Stack counts are drawn at half size: "64" is 12px wide at full scale, which is the whole
-	 * cell. Halved it takes six, so two digits sit in the corner without covering the item.
+	 * Stack counts are drawn at half size: "64" is 12px wide at full scale, which is the whole of
+	 * the smallest cell. Halved it takes six, so two digits sit in the corner without covering the
+	 * item.
+	 *
+	 * <p>Fixed rather than scaled with the cell, and calibrated at the smallest one: the number only
+	 * has to be readable, and a count that grew with the tiles would be back to covering the sprite
+	 * it is a note about.
 	 */
 	private static final float COUNT_SCALE = 0.5f;
 
@@ -354,6 +362,21 @@ public class GalleryScreen extends Screen {
 		return ProfileManager.current().showEnderChest ? VaultProfile.ENDER_ID : null;
 	}
 
+	/**
+	 * The tile geometry in force, at the size the player picked in Settings.
+	 *
+	 * <p>Asked of the profile at every use rather than held in a field, exactly as {@link #enderId}
+	 * and the two id lists are: the setting can be changed in the Settings screen and the gallery is
+	 * rebuilt from the profile every frame anyway. Cheap enough for that -- {@link TileLayout#of}
+	 * hands back a shared instance at the default size and a two-word record otherwise.
+	 *
+	 * <p>Every layout call in this class goes through here. A frame drawn at one size and hit-tested
+	 * at another is the bug that would put a click on the tile beside the one the player aimed at.
+	 */
+	private static TileLayout.Metrics metrics() {
+		return TileLayout.of(ProfileManager.current().effectiveTileCell());
+	}
+
 	private List<Integer> sectionIds(boolean bookmarked) {
 		VaultProfile profile = ProfileManager.current();
 		List<Integer> ids = new ArrayList<>();
@@ -381,7 +404,7 @@ public class GalleryScreen extends Screen {
 		List<Integer> normals = normalIds();
 		Set<Integer> wanted = Set.copyOf(bookmarked ? favorites : normals);
 
-		return TileLayout.layout(enderId(), favorites, normals, width, scrollY).stream()
+		return metrics().layout(enderId(), favorites, normals, width, scrollY).stream()
 				.filter(p -> wanted.contains(p.entryId()))
 				.toList();
 	}
@@ -400,7 +423,7 @@ public class GalleryScreen extends Screen {
 	 * pinned tile itself never takes part in a drag to be displaced by it.
 	 */
 	private boolean overFavorites(double my) {
-		List<TileLayout.Section> sections = TileLayout.sections(enderId(), favoriteIds(), normalIds(), width, scrollY);
+		List<TileLayout.Section> sections = metrics().sections(enderId(), favoriteIds(), normalIds(), width, scrollY);
 		return my - TITLE_BAR_H < sections.get(sections.size() - 1).y();
 	}
 
@@ -414,8 +437,8 @@ public class GalleryScreen extends Screen {
 	 * content shrinks when a vault is deleted and the viewport grows when the window is resized,
 	 * and either can leave a previously valid scroll position past the end.
 	 */
-	private void clampScroll(List<Integer> favorites, List<Integer> normals) {
-		int max = Math.max(0, TileLayout.contentHeight(enderId(), favorites, normals, width) - viewportHeight());
+	private void clampScroll(TileLayout.Metrics m, List<Integer> favorites, List<Integer> normals) {
+		int max = Math.max(0, m.contentHeight(enderId(), favorites, normals, width) - viewportHeight());
 		scrollY = Math.clamp(scrollY, 0, max);
 	}
 
@@ -447,7 +470,11 @@ public class GalleryScreen extends Screen {
 		List<Integer> favorites = favoriteIds();
 		List<Integer> normals = normalIds();
 
-		clampScroll(favorites, normals);
+		// Once for the frame, and passed down from here rather than re-read per tile: every
+		// rectangle drawn below has to come from one answer about how big a tile is.
+		TileLayout.Metrics m = metrics();
+
+		clampScroll(m, favorites, normals);
 
 		boolean showCounts = profile.showStackNumbers || leftShiftDown();
 
@@ -478,11 +505,11 @@ public class GalleryScreen extends Screen {
 		g.enableScissor(0, TITLE_BAR_H, width, height);
 
 		try {
-			for (TileLayout.Section s : TileLayout.sections(enderId(), favorites, normals, width, scrollY)) {
+			for (TileLayout.Section s : m.sections(enderId(), favorites, normals, width, scrollY)) {
 				g.text(font, s.label(), s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
 			}
 
-			for (TileLayout.Placed p : TileLayout.layout(enderId(), favorites, normals, width, scrollY)) {
+			for (TileLayout.Placed p : m.layout(enderId(), favorites, normals, width, scrollY)) {
 				TileLayout.Rect r = onScreen(p.rect());
 
 				// Scrolled out of sight: skip before decoding anything for it.
@@ -505,7 +532,7 @@ public class GalleryScreen extends Screen {
 					continue;
 				}
 
-				ItemStack cellStack = drawVaultTile(g, r, entry, hovered, mouseX, mouseY, showCounts);
+				ItemStack cellStack = drawVaultTile(g, m, r, entry, hovered, mouseX, mouseY, showCounts);
 
 				if (!cellStack.isEmpty()) {
 					hoveredStack = cellStack;
@@ -525,7 +552,7 @@ public class GalleryScreen extends Screen {
 		// Last, and outside the scissor: the carried tile follows the cursor everywhere, including
 		// over the title bar, and nothing may be drawn on top of it.
 		if (dragged != null) {
-			drawGhost(g, dragged);
+			drawGhost(g, m, dragged);
 		} else if (!hoveredStack.isEmpty()) {
 			// Suppressed mid-drag: a tooltip about whatever the ghost happens to be passing over
 			// answers a question nobody asked while a tile is in hand.
@@ -564,16 +591,16 @@ public class GalleryScreen extends Screen {
 	 * carrying -- and the items themselves cannot be drawn translucent, since {@code g.item} has
 	 * no alpha to give. Header plus outline is enough to tell which tile is in hand.
 	 */
-	private void drawGhost(GuiGraphicsExtractor g, VaultEntry entry) {
+	private void drawGhost(GuiGraphicsExtractor g, TileLayout.Metrics m, VaultEntry entry) {
 		int x = (int) dragX - grabOffsetX;
 		int y = (int) dragY - grabOffsetY;
 
-		g.fill(x, y, x + TileLayout.TILE_W, y + TileLayout.TILE_H, COL_GHOST_BG);
-		g.outline(x, y, TileLayout.TILE_W, TileLayout.TILE_H, COL_GHOST_BORDER);
+		g.fill(x, y, x + m.tileW(), y + m.tileH(), COL_GHOST_BG);
+		g.outline(x, y, m.tileW(), m.tileH(), COL_GHOST_BORDER);
 		g.item(iconFor(entry), x + 8, y + 2);
 
 		String name = entry.displayName == null ? "" : entry.displayName;
-		g.text(font, font.plainSubstrByWidth(name, nameWidth()), x + 28, y + 6, COL_NAME);
+		g.text(font, font.plainSubstrByWidth(name, nameWidth(m)), x + 28, y + 6, COL_NAME);
 	}
 
 	/**
@@ -613,8 +640,8 @@ public class GalleryScreen extends Screen {
 	 * @param showCounts whether cells should carry their stack size, decided once for the frame
 	 * @return the stack under the cursor, or {@link ItemStack#EMPTY} if the cursor is elsewhere
 	 */
-	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry, boolean hovered,
-			int mouseX, int mouseY, boolean showCounts) {
+	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r, VaultEntry entry,
+			boolean hovered, int mouseX, int mouseY, boolean showCounts) {
 		boolean unseen = isUnseen(entry);
 
 		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), tileBackground(unseen, hovered));
@@ -625,7 +652,7 @@ public class GalleryScreen extends Screen {
 		// Truncated to stop short of the star and pencil, both of which sit further right.
 		String name = entry.displayName == null ? "" : entry.displayName;
 		int nameColor = entry.colorArgb == 0 ? COL_NAME : opaque(entry.colorArgb);
-		g.text(font, font.plainSubstrByWidth(name, nameWidth()), r.x() + 28, r.y() + 6, nameColor);
+		g.text(font, font.plainSubstrByWidth(name, nameWidth(m)), r.x() + 28, r.y() + 6, nameColor);
 
 		// One star, not two. The badge marking a vault as bookmarked is the same glyph as the
 		// button that toggles it, so they are the same star: always drawn gold when bookmarked,
@@ -640,8 +667,8 @@ public class GalleryScreen extends Screen {
 		}
 
 		ItemStack hoveredStack = unseen
-				? drawUnseenGrid(g, r)
-				: drawContentsGrid(g, r, entry, hovered, mouseX, mouseY, showCounts);
+				? drawUnseenGrid(g, m, r)
+				: drawContentsGrid(g, m, r, entry, hovered, mouseX, mouseY, showCounts);
 
 		if (hovered) {
 			TileLayout.Rect zone = editZone(r);
@@ -710,12 +737,13 @@ public class GalleryScreen extends Screen {
 	 * which also keeps a cell scrolled up behind the title bar from raising a tooltip for
 	 * something the player cannot see.
 	 */
-	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Rect r, VaultEntry entry,
-			boolean tileHovered, int mouseX, int mouseY, boolean showCounts) {
+	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r,
+			VaultEntry entry, boolean tileHovered, int mouseX, int mouseY, boolean showCounts) {
 		// Decoding is cached but the wrapper is not, so this runs once per tile per frame.
 		List<ItemStack> contents = ProfileManager.decodedContents(entry);
 
 		int rows = Math.clamp(entry.rows, 0, TileLayout.GRID_ROWS);
+		int cell = m.cell();
 		int gridX = r.x() + TileLayout.GRID_X;
 		int gridY = r.y() + TileLayout.GRID_Y;
 
@@ -731,10 +759,10 @@ public class GalleryScreen extends Screen {
 		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
 
 		for (int i = 0; i < rows * TileLayout.GRID_COLS; i++) {
-			int cx = gridX + (i % TileLayout.GRID_COLS) * TileLayout.CELL;
-			int cy = gridY + (i / TileLayout.GRID_COLS) * TileLayout.CELL;
+			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
+			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
 
-			g.fill(cx, cy, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_SLOT);
+			g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SLOT);
 
 			if (i >= slots) {
 				continue;
@@ -746,21 +774,23 @@ public class GalleryScreen extends Screen {
 				continue;
 			}
 
-			// Translate first, then scale: the item's x/y are transformed by the pose, so
-			// passing screen coordinates under a 0.75 scale would land it at 0.75x those.
+			// Translate first, then scale: the item's x/y are transformed by the pose, so passing
+			// screen coordinates in would land the sprite at that multiple of them instead.
 			pose.pushMatrix();
 			pose.translate(cx, cy);
-			pose.scale(ITEM_SCALE, ITEM_SCALE);
+			// The sprite fills its cell whatever size the cell is, so a larger setting really does
+			// draw larger items rather than the same 12px item in more empty space.
+			pose.scale(cell / ITEM_PX, cell / ITEM_PX);
 			// No itemDecorations: vanilla's decoration layer draws the count at full size, which
-			// is unreadable over a 12px cell. drawCount below is the half-scale replacement, and
-			// the hover tooltip carries the number regardless.
+			// is unreadable over a cell this small. drawCount below is the half-scale replacement,
+			// and the hover tooltip carries the number regardless.
 			g.item(stack, 0, 0);
 			pose.popMatrix();
 
 			// After the item, so the digits land on top of the sprite rather than under it. A
 			// single item says nothing worth the pixels, so only real stacks are labelled.
 			if (showCounts && stack.getCount() > 1) {
-				drawCount(g, cx, cy, stack.getCount());
+				drawCount(g, cell, cx, cy, stack.getCount());
 			}
 
 			// Last of all, so a hit's outline is not covered by its own item and a miss dims the
@@ -771,13 +801,13 @@ public class GalleryScreen extends Screen {
 			// already near-black, so dimming one would be a change nobody could see.
 			if (searching) {
 				if (matchesQuery(stack)) {
-					g.outline(cx, cy, TileLayout.CELL - 1, TileLayout.CELL - 1, COL_SEARCH_HIT);
+					g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT);
 				} else {
-					g.fill(cx, cy, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_SEARCH_MISS);
+					g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SEARCH_MISS);
 				}
 			}
 
-			if (tileHovered && new TileLayout.Rect(cx, cy, TileLayout.CELL, TileLayout.CELL).contains(mouseX, mouseY)) {
+			if (tileHovered && new TileLayout.Rect(cx, cy, cell, cell).contains(mouseX, mouseY)) {
 				hoveredStack = stack;
 			}
 		}
@@ -789,12 +819,12 @@ public class GalleryScreen extends Screen {
 	 * A cell's stack size, tucked into its bottom-right corner the way a real inventory slot wears
 	 * it. Drawn inside the caller's scissor, so a count on a half-scrolled tile clips with its cell.
 	 */
-	private void drawCount(GuiGraphicsExtractor g, int cx, int cy, int count) {
+	private void drawCount(GuiGraphicsExtractor g, int cell, int cx, int cy, int count) {
 		String text = String.valueOf(count);
 
 		Matrix3x2fStack pose = g.pose();
 		pose.pushMatrix();
-		pose.translate(cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1);
+		pose.translate(cx + cell - 1, cy + cell - 1);
 		pose.scale(COUNT_SCALE, COUNT_SCALE);
 		// Offsets are pre-scale, so measuring the string at full size and stepping back by its own
 		// width and height puts its bottom-right corner exactly on the point translated to --
@@ -804,19 +834,20 @@ public class GalleryScreen extends Screen {
 	}
 
 	/** Empty cells and a diagonal watermark for a vault nobody has opened yet. */
-	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Rect r) {
+	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r) {
+		int cell = m.cell();
 		int gridX = r.x() + TileLayout.GRID_X;
 		int gridY = r.y() + TileLayout.GRID_Y;
 
 		for (int i = 0; i < TileLayout.GRID_ROWS * TileLayout.GRID_COLS; i++) {
-			int cx = gridX + (i % TileLayout.GRID_COLS) * TileLayout.CELL;
-			int cy = gridY + (i / TileLayout.GRID_COLS) * TileLayout.CELL;
-			g.fill(cx + 1, cy + 1, cx + TileLayout.CELL - 1, cy + TileLayout.CELL - 1, COL_UNSEEN_CELL);
+			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
+			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
+			g.fill(cx + 1, cy + 1, cx + cell - 1, cy + cell - 1, COL_UNSEEN_CELL);
 		}
 
 		Matrix3x2fStack pose = g.pose();
 		pose.pushMatrix();
-		pose.translate(r.x() + r.w() / 2f, gridY + TileLayout.GRID_ROWS * TileLayout.CELL / 2f);
+		pose.translate(r.x() + r.w() / 2f, gridY + TileLayout.GRID_ROWS * cell / 2f);
 		// Radians. The degree-taking PoseStack idioms are gone in 26.2.
 		pose.rotate((float) Math.toRadians(-20));
 		g.text(font, WATERMARK, -font.width(WATERMARK) / 2, -4, COL_WATERMARK);
@@ -851,11 +882,15 @@ public class GalleryScreen extends Screen {
 		pose.popMatrix();
 	}
 
-	/** Width the display name may occupy before it would run into the star or the pencil. */
-	private static int nameWidth() {
+	/**
+	 * Width the display name may occupy before it would run into the star or the pencil. Grows with
+	 * the tile: the two corner zones stay 12px squares whatever size the cells are -- they are touch
+	 * targets, not content -- so every pixel a wider tile gains goes to the name.
+	 */
+	private static int nameWidth(TileLayout.Metrics m) {
 		// Name starts 28 in and the star's zone begins 26 from the right edge, so this leaves four
 		// pixels of clearance. The brief's TILE_W - 56 would eat two of them.
-		return TileLayout.TILE_W - 58;
+		return m.tileW() - 58;
 	}
 
 	/**
@@ -911,7 +946,7 @@ public class GalleryScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double x, double y, double scrollXAmount, double scrollYAmount) {
-		int max = Math.max(0, TileLayout.contentHeight(enderId(), favoriteIds(), normalIds(), width) - viewportHeight());
+		int max = Math.max(0, metrics().contentHeight(enderId(), favoriteIds(), normalIds(), width) - viewportHeight());
 		scrollY = Math.clamp(scrollY - (int) (scrollYAmount * SCROLL_STEP), 0, max);
 		return true;
 	}
@@ -935,7 +970,7 @@ public class GalleryScreen extends Screen {
 		// close keybind would stay swallowed by a box the player has visibly left.
 		setFocused(null);
 
-		for (TileLayout.Placed p : TileLayout.layout(enderId(), favoriteIds(), normalIds(), width, scrollY)) {
+		for (TileLayout.Placed p : metrics().layout(enderId(), favoriteIds(), normalIds(), width, scrollY)) {
 			TileLayout.Rect r = onScreen(p.rect());
 
 			if (!r.contains(mx, my)) {

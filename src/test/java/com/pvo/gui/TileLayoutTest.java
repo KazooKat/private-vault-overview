@@ -363,4 +363,160 @@ class TileLayoutTest {
 
         assertEquals(row.size(), previous, "the far right of the row must reach the end slot");
     }
+
+    // ------------------------------------------------------------------ tile size
+
+    /** The three pitches the settings screen cycles through. */
+    private static final int[] PITCHES = {12, 15, 18};
+
+    /**
+     * Only the cell-derived spans scale. The header band, the grid origin and every padding are
+     * fixed pixels: a 16px icon and a line of text do not get bigger because the cells did.
+     */
+    @Test void onlyTheCellDerivedSpansScaleWithThePitch() {
+        for (int cell : PITCHES) {
+            var m = TileLayout.of(cell);
+            assertEquals(cell, m.cell());
+            assertEquals(TileLayout.GRID_X * 2 + TileLayout.GRID_COLS * cell, m.tileW(), "tile width at " + cell);
+            // Grid origin plus six rows plus the fixed strip below them.
+            assertEquals(TileLayout.GRID_Y + TileLayout.GRID_ROWS * cell + 4, m.tileH(), "tile height at " + cell);
+        }
+
+        assertEquals(124, TileLayout.of(12).tileW());
+        assertEquals(96, TileLayout.of(12).tileH());
+        assertEquals(151, TileLayout.of(15).tileW());
+        assertEquals(114, TileLayout.of(15).tileH());
+        assertEquals(178, TileLayout.of(18).tileW());
+        assertEquals(132, TileLayout.of(18).tileH());
+    }
+
+    /**
+     * The static entry points are the 12px layout and nothing else, which is what lets every test
+     * above go on describing the geometry without naming a pitch.
+     */
+    @Test void theStaticEntryPointsAreTheTwelvePixelLayout() {
+        var m = TileLayout.of(TileLayout.CELL);
+        assertEquals(TileLayout.TILE_W, m.tileW());
+        assertEquals(TileLayout.TILE_H, m.tileH());
+        assertEquals(TileLayout.columns(400), m.columns(400));
+        assertEquals(TileLayout.layout(ENDER, List.of(7), List.of(1, 2), 800, 5),
+                m.layout(ENDER, List.of(7), List.of(1, 2), 800, 5));
+        assertEquals(TileLayout.sections(ENDER, List.of(7), List.of(1, 2), 800, 5),
+                m.sections(ENDER, List.of(7), List.of(1, 2), 800, 5));
+        assertEquals(TileLayout.contentHeight(ENDER, List.of(7), List.of(1, 2), 800),
+                m.contentHeight(ENDER, List.of(7), List.of(1, 2), 800));
+    }
+
+    /**
+     * Tiles wrap at their own pitch, so a viewport that fits two small tiles fits fewer large ones
+     * rather than letting a large one run off the edge.
+     */
+    @Test void tilesWrapAtTheWidthTheirOwnPitchAllows() {
+        for (int cell : PITCHES) {
+            var m = TileLayout.of(cell);
+            int twoTiles = m.tileW() * 2 + TileLayout.GAP * 3;
+
+            assertEquals(2, m.columns(twoTiles), "two tiles at " + cell);
+            assertEquals(1, m.columns(twoTiles - 1), "one pixel short of two at " + cell);
+
+            var placed = m.layout(null, List.of(), List.of(1, 2, 3), twoTiles, 0);
+            assertEquals(m.tileW(), placed.get(0).rect().w(), "placed width at " + cell);
+            assertEquals(m.tileH(), placed.get(0).rect().h(), "placed height at " + cell);
+            assertEquals(placed.get(0).rect().y(), placed.get(1).rect().y(), "first row at " + cell);
+            assertTrue(placed.get(2).rect().y() > placed.get(0).rect().y(), "wrapped at " + cell);
+        }
+
+        // The same viewport, bigger cells: never more columns, at any width. Only "never more",
+        // because whether a given step loses a column depends on where the width falls -- 800 fits
+        // six small tiles and four of either larger size, and 400 fits two of all three.
+        for (int width = 0; width <= 1600; width += 7) {
+            assertTrue(TileLayout.of(15).columns(width) <= TileLayout.of(12).columns(width),
+                    "medium cells gained a column at width " + width);
+            assertTrue(TileLayout.of(18).columns(width) <= TileLayout.of(15).columns(width),
+                    "large cells gained a column at width " + width);
+        }
+
+        // And on a window wide enough for the difference to show, strictly fewer.
+        assertEquals(6, TileLayout.of(12).columns(800));
+        assertEquals(4, TileLayout.of(18).columns(800));
+    }
+
+    /** Taller tiles are more to scroll through, and the measured height still covers every one. */
+    @Test void contentHeightFollowsThePitch() {
+        var normals = List.of(1, 2, 3, 4, 5);
+        int previous = 0;
+
+        for (int cell : PITCHES) {
+            var m = TileLayout.of(cell);
+            int h = m.contentHeight(ENDER, List.of(9), normals, 400);
+
+            assertTrue(h > previous, "content height should grow with the pitch, at " + cell);
+            previous = h;
+
+            for (var p : m.layout(ENDER, List.of(9), normals, 400, 0)) {
+                assertTrue(p.rect().y() + p.rect().h() <= h,
+                        "tile " + p.entryId() + " extends past the measured content height at " + cell);
+            }
+        }
+    }
+
+    /**
+     * The drop rules are pure rectangle arithmetic, so they have to hold at every pitch -- and the
+     * end slot especially, since it is the one the tile centres do not point at.
+     */
+    @Test void insertionEndSlotHoldsAtEveryPitch() {
+        for (int cell : PITCHES) {
+            var m = TileLayout.of(cell);
+            var row = m.layout(null, List.of(), List.of(1, 2, 3), 1200, 0).subList(0, 3);
+            var last = row.get(2);
+
+            assertEquals(3, row.size(), "expected three tiles on one row at " + cell);
+            assertEquals(row.get(0).rect().y(), last.rect().y(), "expected one row at " + cell);
+
+            double y = last.rect().y() + last.rect().h() / 2.0;
+            assertEquals(3, TileLayout.insertionIndex(row, last.rect().x() + last.rect().w() + 20, y),
+                    "past the last tile at " + cell);
+            assertEquals(3, TileLayout.insertionIndex(row, 10, last.rect().y() + last.rect().h()),
+                    "below every row at " + cell);
+            assertEquals(0, TileLayout.insertionIndex(row, row.get(0).rect().x(), y),
+                    "before the first tile at " + cell);
+
+            // The tipping point moves with the tile, or a drop would flip at the wrong pixel.
+            double middle = row.get(1).rect().x() + row.get(1).rect().w() / 2.0;
+            assertEquals(1, TileLayout.insertionIndex(row, middle - 1, y), "just before the centre at " + cell);
+            assertEquals(2, TileLayout.insertionIndex(row, middle, y), "on the centre at " + cell);
+        }
+    }
+
+    /** Two tiles claiming one pixel would make a click ambiguous, at any pitch. */
+    @Test void tilesDoNotOverlapAtAnyPitch() {
+        for (int cell : PITCHES) {
+            var placed = TileLayout.of(cell).layout(ENDER, List.of(4), List.of(1, 2, 3), 400, 0);
+
+            for (int i = 0; i < placed.size(); i++) {
+                for (int j = i + 1; j < placed.size(); j++) {
+                    var a = placed.get(i).rect();
+                    var b = placed.get(j).rect();
+                    boolean apart = a.x() + a.w() <= b.x() || b.x() + b.w() <= a.x()
+                            || a.y() + a.h() <= b.y() || b.y() + b.h() <= a.y();
+                    assertTrue(apart, "tiles " + placed.get(i).entryId() + " and " + placed.get(j).entryId()
+                            + " overlap at " + cell);
+                }
+            }
+        }
+    }
+
+    /** A heading the tiles overdraw is a heading nobody can read, whatever the tiles are sized at. */
+    @Test void sectionLabelsStayAboveTheirTilesAtEveryPitch() {
+        for (int cell : PITCHES) {
+            var m = TileLayout.of(cell);
+            var sections = m.sections(ENDER, List.of(7), List.of(1), 800, 0);
+            var placed = m.layout(ENDER, List.of(7), List.of(1), 800, 0);
+
+            for (int i = 0; i < 3; i++) {
+                assertTrue(sections.get(i).y() < placed.get(i).rect().y(),
+                        "section " + i + " overdrawn at " + cell);
+            }
+        }
+    }
 }

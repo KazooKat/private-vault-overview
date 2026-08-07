@@ -483,8 +483,14 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			// click these tests make would land on the wrong vault.
 			Integer enderId = ProfileManager.current().showEnderChest ? VaultProfile.ENDER_ID : null;
 
+			// The tile size in force, exactly as GalleryScreen.metrics() reads it. The static
+			// TileLayout entry points are the 12px layout, so using them here would aim every
+			// click at where a small tile would have been the moment the player picks another
+			// size -- and the settings test does exactly that.
+			TileLayout.Metrics metrics = TileLayout.of(ProfileManager.current().effectiveTileCell());
+
 			// scrollY is zero: these tests never make enough vaults to scroll.
-			for (TileLayout.Placed placed : TileLayout.layout(enderId, favorites, normals, screen.width, 0)) {
+			for (TileLayout.Placed placed : metrics.layout(enderId, favorites, normals, screen.width, 0)) {
 				if (placed.entryId() == entryId) {
 					TileLayout.Rect rect = placed.rect();
 					return new TileLayout.Rect(rect.x(), rect.y() + TITLE_BAR_H, rect.w(), rect.h());

@@ -52,6 +52,25 @@ public class VaultProfile {
 	public boolean customSort = false;
 
 	/**
+	 * The three mini cell pitches the gallery offers. Small is the size it shipped with, and the
+	 * one {@link #effectiveTileCell()} falls back to.
+	 */
+	public static final int TILE_CELL_SMALL = 12;
+	public static final int TILE_CELL_MEDIUM = 15;
+	public static final int TILE_CELL_LARGE = 18;
+
+	/**
+	 * How many pixels one cell of a tile's mini grid takes, which is the single number the whole
+	 * gallery layout is sized from -- see {@code TileLayout.Metrics}.
+	 *
+	 * <p>Stored as the pitch rather than as a name or an index because that is what the geometry
+	 * actually wants: a file saying 18 says what it will be drawn at, and a stored ordinal would
+	 * have to be mapped through a table that could be renumbered underneath it. Read through
+	 * {@link #effectiveTileCell()}, never directly.
+	 */
+	public int tileCell = TILE_CELL_SMALL;
+
+	/**
 	 * Make a tile for a vault command the player typed but has no tile for. On by default: the
 	 * gallery is empty until something fills it, and the player has already said which vault they
 	 * want. Turned off, an unrecognised command is simply not ours -- see {@link AutoAdd}.
@@ -159,6 +178,40 @@ public class VaultProfile {
 	public String effectiveCommandBase() {
 		String s = CommandMatcher.forSending(commandBase);
 		return s.isEmpty() ? DEFAULT_COMMAND_BASE : s;
+	}
+
+	/**
+	 * The cell pitch to actually draw at: {@link #tileCell} when it names a size this mod offers,
+	 * and the small one when it does not.
+	 *
+	 * <p>The clamp is not tidiness. Every span in the tile geometry is derived from this number, so
+	 * a hand-edited zero would put nine columns in a tile 16px wide and stack every cell on the
+	 * same pixel, and a hand-edited 400 would make a single tile wider than the window. Clamped at
+	 * the read, exactly as {@link #effectiveCommandBase()} is and for the same reason: an explicit
+	 * JSON null or nonsense value overwrites the field initializer, so a load-time repair would
+	 * have to be a second place that knows the rule.
+	 */
+	public int effectiveTileCell() {
+		return switch (tileCell) {
+			case TILE_CELL_MEDIUM, TILE_CELL_LARGE -> tileCell;
+			default -> TILE_CELL_SMALL;
+		};
+	}
+
+	/**
+	 * The next size along, wrapping large back to small -- what the settings screen's cycling
+	 * button writes.
+	 *
+	 * <p>Anything that is not one of the three rejoins the cycle at small, which is the same answer
+	 * {@link #effectiveTileCell()} gives it: a profile showing small tiles because its stored size
+	 * was nonsense must not appear to skip a step when the player clicks the button.
+	 */
+	public static int nextTileCell(int cell) {
+		return switch (cell) {
+			case TILE_CELL_SMALL -> TILE_CELL_MEDIUM;
+			case TILE_CELL_MEDIUM -> TILE_CELL_LARGE;
+			default -> TILE_CELL_SMALL;
+		};
 	}
 
 	/** One past the highest order position in use, which is where an appended vault belongs. */

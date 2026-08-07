@@ -11,22 +11,14 @@ import java.util.List;
  * <p>Coordinates are <em>content space</em>: y grows downward from the top of the scrollable
  * content, already shifted by {@code scrollY}. The caller adds the viewport's own screen offset,
  * so this class never needs to know where the title bar ends.
+ *
+ * <p>The layout is parametrised on one number, the mini cell's pitch: see {@link Metrics}. The
+ * static entry points here are that layout at {@link #CELL}, which is the size the gallery shipped
+ * with and the one every constant below describes.
  */
 public final class TileLayout {
-	public static final int TILE_W = 124;
-
-	/** Header 18 + a 6-row mini grid at {@link #CELL}px (72) + 6 padding. */
-	public static final int TILE_H = 96;
-
-	/** Between tiles, and the margin before the first column. */
-	public static final int GAP = 8;
-
 	/** One mini inventory slot. Pitch and size both -- the cells butt up against each other. */
 	public static final int CELL = 12;
-
-	/** Top-left of the mini item grid, relative to the tile's own origin. */
-	public static final int GRID_X = 8;
-	public static final int GRID_Y = 20;
 
 	/** Columns in the mini grid -- one container row. */
 	public static final int GRID_COLS = 9;
@@ -36,6 +28,27 @@ public final class TileLayout {
 	 * is drawn truncated rather than allowed to spill past the tile's bottom edge.
 	 */
 	public static final int GRID_ROWS = 6;
+
+	/**
+	 * Top-left of the mini item grid, relative to the tile's own origin. Fixed pixels at every
+	 * cell size: {@link #GRID_X} is the side padding the grid sits inside, and {@link #GRID_Y}
+	 * clears the header band, which holds a 16px icon and a line of text and so does not scale
+	 * with the cells.
+	 */
+	public static final int GRID_X = 8;
+	public static final int GRID_Y = 20;
+
+	/** The strip of tile left below the grid's last row. Fixed, for the reason {@link #GRID_Y} is. */
+	public static final int GRID_BOTTOM_PAD = 4;
+
+	/** {@link #GRID_X} of padding either side of nine {@link #CELL}px cells. */
+	public static final int TILE_W = GRID_X * 2 + GRID_COLS * CELL;
+
+	/** The header band, a six-row mini grid at {@link #CELL}px, and {@link #GRID_BOTTOM_PAD} below it. */
+	public static final int TILE_H = GRID_Y + GRID_ROWS * CELL + GRID_BOTTOM_PAD;
+
+	/** Between tiles, and the margin before the first column. */
+	public static final int GAP = 8;
 
 	/** Height of the "★ Bookmarked" / "Vaults" row that introduces a section. */
 	public static final int SECTION_LABEL_H = 18;
@@ -47,6 +60,9 @@ public final class TileLayout {
 	public static final String FAVORITES_LABEL = "★ Bookmarked";
 	public static final String NORMALS_LABEL = "Vaults";
 
+	/** The layout at {@link #CELL}, which is what every static entry point below runs. */
+	public static final Metrics DEFAULT = new Metrics(CELL);
+
 	private TileLayout() {
 	}
 
@@ -54,8 +70,8 @@ public final class TileLayout {
 	public record Rect(int x, int y, int w, int h) {
 		/**
 		 * Half-open on both axes, so tiles laid out edge to edge could never both claim one
-		 * pixel. The gallery's tiles are gapped and cannot overlap anyway, but its 12px mini
-		 * cells do touch, and they hit-test through here too.
+		 * pixel. The gallery's tiles are gapped and cannot overlap anyway, but its mini cells do
+		 * touch, and they hit-test through here too.
 		 */
 		public boolean contains(double mx, double my) {
 			return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -71,52 +87,193 @@ public final class TileLayout {
 	}
 
 	/**
-	 * How many tile columns fit across {@code viewW}.
+	 * The whole layout, sized to one mini cell pitch.
 	 *
-	 * <p>Never less than one: a viewport too narrow for a single tile still has to place them
-	 * somewhere, and returning zero here would divide by zero in the row arithmetic below.
+	 * <p>One number, because that is genuinely all that varies: only the spans measured in cells
+	 * scale, and everything else -- the header band, the paddings, the gap between tiles, the
+	 * section heading -- is drawing a 16px icon or a line of text and stays the size it was. So a
+	 * tile is nine cells wide inside its fixed side padding and six cells tall below its fixed
+	 * header, and nothing else here has to be told what size the tiles are.
+	 *
+	 * <p>Takes whatever it is given rather than validating. The pitches actually reachable are
+	 * fixed by {@code VaultProfile.effectiveTileCell}, which is where a hand-edited file's nonsense
+	 * is turned back into a size this mod draws -- one clamp, at the read, rather than one here as
+	 * well that could disagree with it.
 	 */
-	public static int columns(int viewW) {
-		return Math.max(1, (viewW - GAP) / (TILE_W + GAP));
+	public record Metrics(int cell) {
+		public int tileW() {
+			return GRID_X * 2 + GRID_COLS * cell;
+		}
+
+		public int tileH() {
+			return GRID_Y + GRID_ROWS * cell + GRID_BOTTOM_PAD;
+		}
+
+		/**
+		 * How many tile columns fit across {@code viewW}.
+		 *
+		 * <p>Never less than one: a viewport too narrow for a single tile still has to place them
+		 * somewhere, and returning zero here would divide by zero in the row arithmetic below.
+		 * Larger cells make wider tiles, so the same window holds fewer of them -- which is the
+		 * setting doing its job, not a wrap bug.
+		 */
+		public int columns(int viewW) {
+			return Math.max(1, (viewW - GAP) / (tileW() + GAP));
+		}
+
+		/**
+		 * Every tile, in draw and hit-test order: the pinned tile first, then bookmarked vaults,
+		 * then the rest, then the "+" tile last.
+		 *
+		 * @param enderId     the pinned ender chest tile's id, or {@code null} when it is switched
+		 *                    off. A single id rather than a list, because that section is one tile
+		 *                    by definition and a list could be handed two
+		 * @param favoriteIds bookmarked entry ids, in the order they should appear
+		 * @param normalIds   the remaining entry ids, in the order they should appear
+		 * @param viewW       width of the scrollable viewport
+		 * @param scrollY     how far the content is scrolled down; subtracted from every y
+		 */
+		public List<Placed> layout(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
+				int scrollY) {
+			List<Placed> tiles = new ArrayList<>();
+			walk(enderId, favoriteIds, normalIds, viewW, scrollY, tiles, null);
+			return tiles;
+		}
+
+		/** The section headings for the same layout, positioned to match {@link #layout}. */
+		public List<Section> sections(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
+				int scrollY) {
+			List<Section> sections = new ArrayList<>();
+			walk(enderId, favoriteIds, normalIds, viewW, scrollY, null, sections);
+			return sections;
+		}
+
+		/**
+		 * Total height of the content, used to clamp scrolling. Measured unscrolled, since how far
+		 * the player has scrolled cannot change how much there is to scroll through.
+		 */
+		public int contentHeight(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW) {
+			return walk(enderId, favoriteIds, normalIds, viewW, 0, null, null);
+		}
+
+		/**
+		 * The single pass that defines the layout. {@link #layout}, {@link #sections} and
+		 * {@link #contentHeight} all run it and keep different parts of the answer, so the three can
+		 * never disagree about where a tile is -- a tile drawn somewhere its hit test does not cover
+		 * is the exact bug this shape rules out.
+		 *
+		 * @return the content height
+		 */
+		private int walk(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY,
+				List<Placed> tilesOut, List<Section> sectionsOut) {
+			int cols = columns(viewW);
+			int y = 0;
+
+			// First, and above the bookmarked section: the tile is pinned, and a pinned tile that
+			// sat under whatever the player happened to bookmark would not be. Placed through the
+			// same row walk as every other section, so it wraps, scrolls and hit-tests identically
+			// -- it is one tile, so the wrap never fires, but nothing here has to know that.
+			if (enderId != null) {
+				if (sectionsOut != null) {
+					sectionsOut.add(new Section(ENDER_LABEL, GAP, y - scrollY));
+				}
+
+				y += SECTION_LABEL_H;
+				y = placeRow(null, enderId, cols, y, scrollY, tilesOut);
+			}
+
+			if (favoriteIds != null && !favoriteIds.isEmpty()) {
+				if (sectionsOut != null) {
+					sectionsOut.add(new Section(FAVORITES_LABEL, GAP, y - scrollY));
+				}
+
+				y += SECTION_LABEL_H;
+				y = placeRow(favoriteIds, null, cols, y, scrollY, tilesOut);
+			}
+
+			// The normal section always has content, because the "+" tile lives at the end of it.
+			if (sectionsOut != null) {
+				sectionsOut.add(new Section(NORMALS_LABEL, GAP, y - scrollY));
+			}
+
+			y += SECTION_LABEL_H;
+			y = placeRow(normalIds, PLUS_ID, cols, y, scrollY, tilesOut);
+
+			// A trailing gap so the last row does not sit flush against the bottom edge.
+			return y + GAP;
+		}
+
+		/**
+		 * Places {@code ids} -- and {@code trailingId} after them, when non-null -- as a wrapped
+		 * grid starting at content y {@code top}, and returns the y just past the last row.
+		 */
+		private int placeRow(List<Integer> ids, Integer trailingId, int cols, int top, int scrollY,
+				List<Placed> tilesOut) {
+			List<Integer> all = new ArrayList<>();
+
+			if (ids != null) {
+				all.addAll(ids);
+			}
+
+			if (trailingId != null) {
+				all.add(trailingId);
+			}
+
+			int tileW = tileW();
+			int tileH = tileH();
+
+			for (int i = 0; i < all.size(); i++) {
+				int col = i % cols;
+				int row = i / cols;
+				int x = GAP + col * (tileW + GAP);
+				int tileY = top + row * (tileH + GAP);
+
+				if (tilesOut != null) {
+					tilesOut.add(new Placed(all.get(i), new Rect(x, tileY - scrollY, tileW, tileH)));
+				}
+			}
+
+			if (all.isEmpty()) {
+				return top;
+			}
+
+			int rows = (all.size() + cols - 1) / cols;
+			return top + rows * (tileH + GAP);
+		}
 	}
 
-	/**
-	 * Every tile, in draw and hit-test order: the pinned tile first, then bookmarked vaults, then
-	 * the rest, then the "+" tile last.
-	 *
-	 * @param enderId     the pinned ender chest tile's id, or {@code null} when it is switched off.
-	 *                    A single id rather than a list, because that section is one tile by
-	 *                    definition and a list could be handed two
-	 * @param favoriteIds bookmarked entry ids, in the order they should appear
-	 * @param normalIds   the remaining entry ids, in the order they should appear
-	 * @param viewW       width of the scrollable viewport
-	 * @param scrollY     how far the content is scrolled down; subtracted from every y
-	 */
+	/** The layout at {@code cell} pixels per mini cell. */
+	public static Metrics of(int cell) {
+		return cell == CELL ? DEFAULT : new Metrics(cell);
+	}
+
+	/** {@link Metrics#columns} at {@link #CELL}. */
+	public static int columns(int viewW) {
+		return DEFAULT.columns(viewW);
+	}
+
+	/** {@link Metrics#layout} at {@link #CELL}. */
 	public static List<Placed> layout(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
 			int scrollY) {
-		List<Placed> tiles = new ArrayList<>();
-		walk(enderId, favoriteIds, normalIds, viewW, scrollY, tiles, null);
-		return tiles;
+		return DEFAULT.layout(enderId, favoriteIds, normalIds, viewW, scrollY);
 	}
 
-	/** The section headings for the same layout, positioned to match {@link #layout}. */
+	/** {@link Metrics#sections} at {@link #CELL}. */
 	public static List<Section> sections(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW,
 			int scrollY) {
-		List<Section> sections = new ArrayList<>();
-		walk(enderId, favoriteIds, normalIds, viewW, scrollY, null, sections);
-		return sections;
+		return DEFAULT.sections(enderId, favoriteIds, normalIds, viewW, scrollY);
 	}
 
-	/**
-	 * Total height of the content, used to clamp scrolling. Measured unscrolled, since how far
-	 * the player has scrolled cannot change how much there is to scroll through.
-	 */
+	/** {@link Metrics#contentHeight} at {@link #CELL}. */
 	public static int contentHeight(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW) {
-		return walk(enderId, favoriteIds, normalIds, viewW, 0, null, null);
+		return DEFAULT.contentHeight(enderId, favoriteIds, normalIds, viewW);
 	}
 
 	/**
 	 * Which slot a tile dragged to {@code (mx, my)} would drop into.
+	 *
+	 * <p>Static, and not a {@link Metrics} method: it reads the rectangles it is handed and nothing
+	 * else, so it is right at every cell size without being told which one produced them.
 	 *
 	 * <p>{@code placed} is one section's tiles, already laid out, in their display order; the
 	 * cursor is in the same content space they are. The answer is an index into that list: 0 for
@@ -133,8 +290,8 @@ public final class TileLayout {
 	 * <p>The row has to be resolved first rather than just taking the nearest centre outright.
 	 * Straight-line distance across the whole list gets the commonest drop of all wrong: beside a
 	 * short last row -- three columns, a fourth tile alone underneath -- a tile in the row
-	 * <em>above</em> is nearer as the crow flies from about 45px past that tile's right edge, so
-	 * "drop it on the end" would land in the middle of the row above instead.
+	 * <em>above</em> is nearer as the crow flies from about a third of a tile past that tile's right
+	 * edge, so "drop it on the end" would land in the middle of the row above instead.
 	 *
 	 * <p>One rule sits outside the row logic: a cursor below every row is the end slot. Nearest-row
 	 * would answer a drop under the left-hand column with "before the last row's first tile", and
@@ -186,8 +343,8 @@ public final class TileLayout {
 	 * The index of the first tile of the row {@code my} falls in, or of the nearest row when it
 	 * falls in the gap between two.
 	 *
-	 * <p>A row is a run of tiles sharing a y, which is what {@link #placeRow} emits and what
-	 * filtering one section out of a {@link #layout} preserves. Rows within a section cannot
+	 * <p>A row is a run of tiles sharing a y, which is what {@link Metrics#placeRow} emits and what
+	 * filtering one section out of a {@link Metrics#layout} preserves. Rows within a section cannot
 	 * overlap, so at most one contains {@code my}; ties in the gap go to the upper row, which is
 	 * the same first-wins rule the tile scan uses.
 	 */
@@ -213,87 +370,5 @@ public final class TileLayout {
 		}
 
 		return best;
-	}
-
-	/**
-	 * The single pass that defines the layout. {@link #layout}, {@link #sections} and
-	 * {@link #contentHeight} all run it and keep different parts of the answer, so the three can
-	 * never disagree about where a tile is -- a tile drawn somewhere its hit test does not cover
-	 * is the exact bug this shape rules out.
-	 *
-	 * @return the content height
-	 */
-	private static int walk(Integer enderId, List<Integer> favoriteIds, List<Integer> normalIds, int viewW, int scrollY,
-			List<Placed> tilesOut, List<Section> sectionsOut) {
-		int cols = columns(viewW);
-		int y = 0;
-
-		// First, and above the bookmarked section: the tile is pinned, and a pinned tile that sat
-		// under whatever the player happened to bookmark would not be. Placed through the same row
-		// walk as every other section, so it wraps, scrolls and hit-tests identically -- it is one
-		// tile, so the wrap never fires, but nothing here has to know that.
-		if (enderId != null) {
-			if (sectionsOut != null) {
-				sectionsOut.add(new Section(ENDER_LABEL, GAP, y - scrollY));
-			}
-
-			y += SECTION_LABEL_H;
-			y = placeRow(null, enderId, cols, y, scrollY, tilesOut);
-		}
-
-		if (favoriteIds != null && !favoriteIds.isEmpty()) {
-			if (sectionsOut != null) {
-				sectionsOut.add(new Section(FAVORITES_LABEL, GAP, y - scrollY));
-			}
-
-			y += SECTION_LABEL_H;
-			y = placeRow(favoriteIds, null, cols, y, scrollY, tilesOut);
-		}
-
-		// The normal section always has content, because the "+" tile lives at the end of it.
-		if (sectionsOut != null) {
-			sectionsOut.add(new Section(NORMALS_LABEL, GAP, y - scrollY));
-		}
-
-		y += SECTION_LABEL_H;
-		y = placeRow(normalIds, PLUS_ID, cols, y, scrollY, tilesOut);
-
-		// A trailing gap so the last row does not sit flush against the bottom edge.
-		return y + GAP;
-	}
-
-	/**
-	 * Places {@code ids} -- and {@code trailingId} after them, when non-null -- as a wrapped grid
-	 * starting at content y {@code top}, and returns the y just past the last row.
-	 */
-	private static int placeRow(List<Integer> ids, Integer trailingId, int cols, int top, int scrollY,
-			List<Placed> tilesOut) {
-		List<Integer> all = new ArrayList<>();
-
-		if (ids != null) {
-			all.addAll(ids);
-		}
-
-		if (trailingId != null) {
-			all.add(trailingId);
-		}
-
-		for (int i = 0; i < all.size(); i++) {
-			int col = i % cols;
-			int row = i / cols;
-			int x = GAP + col * (TILE_W + GAP);
-			int tileY = top + row * (TILE_H + GAP);
-
-			if (tilesOut != null) {
-				tilesOut.add(new Placed(all.get(i), new Rect(x, tileY - scrollY, TILE_W, TILE_H)));
-			}
-		}
-
-		if (all.isEmpty()) {
-			return top;
-		}
-
-		int rows = (all.size() + cols - 1) / cols;
-		return top + rows * (TILE_H + GAP);
 	}
 }
