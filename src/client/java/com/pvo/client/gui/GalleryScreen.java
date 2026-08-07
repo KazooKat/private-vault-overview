@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -43,6 +44,9 @@ import java.util.Map;
 public class GalleryScreen extends Screen {
 	/** Fixed strip across the top holding the title; the scrollable viewport starts below it. */
 	private static final int TITLE_BAR_H = 20;
+
+	/** Wide enough for the word "Settings" with a button's worth of padding around it. */
+	private static final int SETTINGS_W = 60;
 
 	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
 	private static final float ITEM_SCALE = 0.75f;
@@ -109,6 +113,29 @@ public class GalleryScreen extends Screen {
 
 	// ---------------------------------------------------------------- layout
 
+	/**
+	 * Builds the title bar's Settings button.
+	 *
+	 * <p>A real widget rather than another hand-tested zone, unlike the tiles': it sits in the
+	 * title bar, outside the scissored viewport the tile hit-testing is written against, and
+	 * {@link #mouseClicked} hands everything above {@link #TITLE_BAR_H} straight to the base class
+	 * for exactly that reason.
+	 *
+	 * <p>The word, not a gear glyph. The tiles lean on ★, ✎ and + because each sits where its
+	 * meaning is obvious; a lone ⚙ in a bar has no such context and would read as tofu if the font
+	 * ever missed it, which is the house call made elsewhere in this mod.
+	 */
+	@Override
+	protected void init() {
+		addRenderableWidget(Button.builder(Component.literal("Settings"), b -> openSettings())
+				.bounds(width - SETTINGS_W - TileLayout.GAP, 0, SETTINGS_W, TITLE_BAR_H)
+				.build());
+	}
+
+	private void openSettings() {
+		minecraft.gui.setScreen(new SettingsScreen());
+	}
+
 	/** Bookmarked ids in numeric order; the rest keep the profile's own order. */
 	private List<Integer> favoriteIds() {
 		List<Integer> ids = new ArrayList<>();
@@ -174,8 +201,6 @@ public class GalleryScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
-		super.extractRenderState(g, mouseX, mouseY, a);
-
 		VaultProfile profile = ProfileManager.current();
 		List<Integer> favorites = favoriteIds();
 		List<Integer> normals = normalIds();
@@ -184,7 +209,13 @@ public class GalleryScreen extends Screen {
 
 		boolean showCounts = profile.showStackNumbers || leftShiftDown();
 
+		// The bar is filled before the widgets are drawn, not after. super.extractRenderState is
+		// what draws registered widgets, so the Settings button sitting in this bar would be
+		// painted over by a background filled afterwards -- the order here is the z-order.
 		g.fill(0, 0, width, TITLE_BAR_H, COL_TITLE_BAR);
+
+		super.extractRenderState(g, mouseX, mouseY, a);
+
 		g.text(font, getTitle(), TileLayout.GAP, 6, COL_TITLE_TEXT);
 
 		// The stack under the cursor, if any. Resolved inside the scissor but shown after it,

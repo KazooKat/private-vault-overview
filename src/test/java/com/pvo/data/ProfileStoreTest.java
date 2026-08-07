@@ -271,7 +271,22 @@ class ProfileStoreTest {
 
         p.commandBase = "  /vault  ";
         assertEquals("vault", p.effectiveCommandBase());
-        assertEquals("vault 2", p.createNext().command);
+        // "vault 1", not "vault 2": the command number is the first one free under the *new* base,
+        // and nothing yet commands "vault 1". See createNextSkipsCommandNumbersAlreadyInUse.
+        assertEquals("vault 1", p.createNext().command);
+    }
+
+    /**
+     * Exactly one slash comes off, and it comes off here rather than at storage. The settings
+     * screen stores what was typed with only its surrounding space removed, precisely so this
+     * reduction runs once: a base reduced on the way in as well would leave a server whose command
+     * really is {@code //pv} sending {@code pv}.
+     */
+    @Test void effectiveCommandBaseStripsOneSlashOnlySoADoubleSlashBaseSurvives() {
+        VaultProfile p = new VaultProfile();
+        p.commandBase = "//pv";
+        assertEquals("/pv", p.effectiveCommandBase());
+        assertEquals("/pv 1", p.createNext().command);
     }
 
     @Test void createNextSortsEachNewVaultPastTheHighestExistingOne() {
@@ -281,6 +296,119 @@ class ProfileStoreTest {
 
         p.byId(1).sortIndex = 40;
         assertEquals(41, p.createNext().sortIndex);
+    }
+
+    /**
+     * The bug this guards: auto-add makes a tile for "pv 2" as entry id 1, and the "+" button then
+     * built its command from the id it was given -- id 2, command "pv 2". Two tiles opening the
+     * same vault, and only the first one ever matches a send, so the new one was dead the moment
+     * it was made. The command number is now the first one nothing else commands.
+     */
+    @Test void createNextSkipsCommandNumbersAlreadyInUse() {
+        VaultProfile p = new VaultProfile();
+
+        // The tile a typed "/pv 2" would leave behind: id 1, commanding vault 2.
+        VaultEntry typed = p.createNext();
+        typed.command = "pv 2";
+
+        VaultEntry a = p.createNext();
+        assertEquals("pv 1", a.command, "1 is free, so the new vault takes it");
+        assertEquals("Vault 1", a.displayName);
+
+        VaultEntry b = p.createNext();
+        assertEquals("pv 3", b.command, "1 and 2 are both taken now");
+        assertEquals("Vault 3", b.displayName);
+    }
+
+    /** Nothing is taken on a fresh profile, so the first vault is still vault 1. */
+    @Test void createNextStartsAtOneOnAFreshProfile() {
+        assertEquals("pv 1", new VaultProfile().createNext().command);
+    }
+
+    /**
+     * Collisions are judged the way sends are matched -- normalized -- or a tile stored as
+     * "/PV  2" would not stop a second tile commanding "pv 2", which is the same command.
+     */
+    @Test void createNextCollisionCheckIsCaseAndSlashInsensitive() {
+        VaultProfile p = new VaultProfile();
+        p.createNext().command = "/PV  1";
+
+        assertEquals("pv 2", p.createNext().command);
+    }
+
+    /**
+     * Ids and command numbers are separate counters. The id keeps its own never-reused sequence;
+     * the number only names the vault on the server.
+     */
+    @Test void createNextDecouplesTheCommandNumberFromTheId() {
+        VaultProfile p = new VaultProfile();
+        p.createNext().command = "pv 1";
+        p.createNext().command = "pv 2";
+
+        VaultEntry third = p.createNext();
+        assertEquals(3, third.id);
+        assertEquals("pv 3", third.command);
+
+        // Free up vault 1 without freeing id 1: the next vault reuses the number, never the id.
+        p.delete(1);
+        VaultEntry fourth = p.createNext();
+        assertEquals("pv 1", fourth.command);
+        assertEquals("Vault 1", fourth.displayName);
+        assertEquals(4, fourth.id);
+    }
+
+    /** Entries carrying no command at all must not be read as commanding vault 1. */
+    @Test void createNextIgnoresEntriesWithNoCommandWhenLookingForAFreeNumber() {
+        VaultProfile p = new VaultProfile();
+        p.createNext().command = null;
+        p.createNext().command = "  ";
+
+        assertEquals("pv 1", p.createNext().command);
+    }
+
+    /**
+     * The bound on the search. Every number up to the entry count being taken is the worst case,
+     * and one past it is free by counting: each taken number costs a distinct entry, so a profile
+     * of n entries cannot occupy n + 1 of them.
+     */
+    @Test void createNextFindsANumberWhenEveryOneUpToTheEntryCountIsTaken() {
+        VaultProfile p = new VaultProfile();
+
+        for (int i = 0; i < 5; i++) {
+            p.createNext();
+        }
+
+        assertEquals("pv 5", p.byId(5).command, "the first five should have taken 1..5");
+        assertEquals("pv 6", p.createNext().command);
+    }
+
+    /**
+     * The other end of that count: a hand-edited file where several entries carry the same command
+     * occupies fewer numbers than it has entries, so the low numbers are free rather than skipped.
+     */
+    @Test void createNextIsNotFooledByDuplicateCommandsAlreadyInTheProfile() {
+        VaultProfile p = new VaultProfile();
+
+        for (int i = 0; i < 4; i++) {
+            p.createNext().command = "pv 9";
+        }
+
+        assertEquals("pv 1", p.createNext().command);
+    }
+
+    /** Auto-add is on out of the box, so absence of the key has to mean on, not Java's false. */
+    @Test void autoAddDefaultsOnAndSurvivesBeingTurnedOff() throws IOException {
+        assertTrue(new VaultProfile().autoAdd);
+
+        Path f = dir.resolve("s.json");
+        VaultProfile p = new VaultProfile();
+        p.autoAdd = false;
+        p.createNext();
+        ProfileStore.save(f, p);
+        assertFalse(ProfileStore.load(f).autoAdd, "the player turned it off; it has to stay off");
+
+        Files.writeString(f, "{\"formatVersion\":1,\"entries\":[{\"id\":1}]}");
+        assertTrue(ProfileStore.load(f).autoAdd, "a v1.0 file has no such key and means on");
     }
 
     @Test void saveCreatesMissingParentDirectories() {

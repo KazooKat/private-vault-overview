@@ -97,6 +97,12 @@ public final class CaptureGlue {
 			// mod has not been told about -- the profile's base and a number. If so the player has
 			// just told us everything a tile needs, so build one and capture this visit rather than
 			// making them open the vault a second time. A command of any other shape falls through.
+			// Gated on the setting: a player who has curated their gallery does not want it growing
+			// a tile every time they poke at a vault they have deliberately left out of it.
+			if (!profile.autoAdd) {
+				return;
+			}
+
 			AutoAdd.parseIndex(command, profile.effectiveCommandBase()).ifPresent(number -> {
 				VaultEntry added = AutoAdd.createFor(profile, number);
 				ProfileManager.saveCurrent();

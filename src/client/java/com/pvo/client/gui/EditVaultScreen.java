@@ -1,5 +1,6 @@
 package com.pvo.client.gui;
 
+import com.pvo.client.data.ColorParse;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
@@ -39,8 +40,8 @@ public class EditVaultScreen extends Screen {
 	/** Delete and Done share the column, split down the middle. */
 	private static final int HALF_W = (COL_W - GAP) / 2;
 
-	/** Name caption + box, command caption + box, icon, bookmark, then the two-up bottom row. */
-	private static final int BLOCK_H = (LABEL_H + ROW_H) * 2 + (ROW_H + GAP) * 3 + GAP;
+	/** Three captioned boxes -- name, command, colour -- then icon, bookmark and the bottom row. */
+	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) * 3 + (ROW_H + GAP) * 2 + ROW_H;
 
 	/** Clear of the title, and never so high that the block runs off a short window. */
 	private static final int MIN_TOP = 34;
@@ -50,9 +51,18 @@ public class EditVaultScreen extends Screen {
 	/** Vanilla's own chat/command limit; a longer command could not be sent anyway. */
 	private static final int MAX_COMMAND_LEN = 256;
 
+	/** "#RRGGBB" and not one character more, so there is nothing to type past a whole colour. */
+	private static final int MAX_COLOR_LEN = 7;
+
+	/** The live colour preview beside the hex field. */
+	private static final int SWATCH = 12;
+
 	// ARGB, always 0xFF-prefixed: a bare RGB renders fully transparent.
 	private static final int COL_TITLE = 0xFFFFFFFF;
 	private static final int COL_LABEL = 0xFFA0A0A0;
+
+	/** The swatch's frame, so an unset -- or black -- swatch is still a visible square. */
+	private static final int COL_SWATCH_FRAME = 0xFFA0A0A0;
 
 	private final int entryId;
 
@@ -70,6 +80,8 @@ public class EditVaultScreen extends Screen {
 	private int left;
 	private int nameLabelY;
 	private int commandLabelY;
+	private int colorLabelY;
+	private int colorRowY;
 	private int iconRowY;
 
 	/** The preview stack and the icon id it was resolved from, so it is rebuilt only on a change. */
@@ -136,6 +148,16 @@ public class EditVaultScreen extends Screen {
 		addRenderableWidget(commandBox);
 		y += ROW_H + GAP;
 
+		colorLabelY = y;
+		y += LABEL_H;
+		colorRowY = y;
+		EditBox colorBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Colour"));
+		colorBox.setMaxLength(MAX_COLOR_LEN);
+		colorBox.setValue(ColorParse.format(entry.colorArgb));
+		colorBox.setResponder(this::onColorTyped);
+		addRenderableWidget(colorBox);
+		y += ROW_H + GAP;
+
 		iconRowY = y;
 		// No field for this one: coming back from the picker re-runs init() -- Gui.setScreen calls
 		// repositionElements on an already-initialised screen, which rebuilds every widget -- so
@@ -200,6 +222,22 @@ public class EditVaultScreen extends Screen {
 
 		if (entry != null) {
 			entry.command = CommandMatcher.forSending(typed);
+		}
+	}
+
+	/**
+	 * Writes the typed colour to the entry, or clears it.
+	 *
+	 * <p>Anything that is not a whole {@code #RRGGBB} means no colour, which includes every
+	 * half-typed state the field passes through on the way to one. That is not a lost edit: the
+	 * swatch beside the box shows what is actually stored on every frame, so a player who mistypes
+	 * sees an empty square rather than a colour that is not there.
+	 */
+	private void onColorTyped(String typed) {
+		VaultEntry entry = entry();
+
+		if (entry != null) {
+			entry.colorArgb = ColorParse.parse(typed);
 		}
 	}
 
@@ -302,9 +340,36 @@ public class EditVaultScreen extends Screen {
 
 		g.text(font, "Name", left, nameLabelY, COL_LABEL);
 		g.text(font, "Command", left, commandLabelY, COL_LABEL);
+		g.text(font, "Colour (hex, blank = none)", left, colorLabelY, COL_LABEL);
+
+		drawSwatch(g, entry);
 
 		// The chosen icon, drawn beside its button: the id alone is a poor preview of an item.
 		g.item(previewFor(entry), left - 20, iconRowY + 2);
+	}
+
+	/**
+	 * The colour actually stored on the entry, beside the field that sets it. Read from the entry
+	 * every frame rather than from the box, so it shows what was understood rather than what was
+	 * typed -- which is what makes it the answer to "is #33F a colour?" without a message saying so.
+	 *
+	 * <p>A dark colour makes the tile's name hard to read, and nothing here clamps it: this square
+	 * is the preview, and a player who picks near-black can see that they have.
+	 */
+	private void drawSwatch(GuiGraphicsExtractor g, VaultEntry entry) {
+		// Right-aligned with the icon preview below it, which is 16 wide starting at left - 20.
+		int x = left - 4 - SWATCH;
+		int y = colorRowY + (ROW_H - SWATCH) / 2;
+
+		if (entry.colorArgb != 0) {
+			// Alpha forced on for the same reason every other colour here is: the stored value may
+			// have come from a hand-edited file without its alpha byte, and would draw as nothing.
+			g.fill(x, y, x + SWATCH, y + SWATCH, 0xFF000000 | entry.colorArgb);
+		}
+
+		// Framed either way, so "no colour" is an empty square rather than no square at all -- and
+		// so a swatch of pure black is still visibly a swatch.
+		g.outline(x, y, SWATCH, SWATCH, COL_SWATCH_FRAME);
 	}
 
 	/**

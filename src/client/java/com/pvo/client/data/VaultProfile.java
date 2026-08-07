@@ -1,7 +1,9 @@
 package com.pvo.client.data;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** The full set of a player's vaults, as persisted to disk. */
 public class VaultProfile {
@@ -36,6 +38,13 @@ public class VaultProfile {
 
 	/** Order tiles by {@link VaultEntry#sortIndex} instead of by id, and allow drag reordering. */
 	public boolean customSort = false;
+
+	/**
+	 * Make a tile for a vault command the player typed but has no tile for. On by default: the
+	 * gallery is empty until something fills it, and the player has already said which vault they
+	 * want. Turned off, an unrecognised command is simply not ours -- see {@link AutoAdd}.
+	 */
+	public boolean autoAdd = true;
 
 	/**
 	 * Lower bound for the next id, raised on every create and never lowered. Persisted
@@ -90,13 +99,54 @@ public class VaultProfile {
 		return entries.stream().mapToInt(e -> e.sortIndex).max().orElse(-1) + 1;
 	}
 
+	/**
+	 * The vault number a new tile should open: the smallest positive integer no existing tile
+	 * already commands.
+	 *
+	 * <p>Not the id. Ids are a private sequence that never reuses a number; a vault number names a
+	 * vault on the server, and two tiles sending the same command is a bug -- only the first of
+	 * them ever matches a send ({@link CommandMatcher#match} takes the first hit), so the second is
+	 * dead the moment it is made. Auto-add is what made that reachable: typing {@code /pv 2} into
+	 * an empty profile leaves id 1 commanding vault 2, and numbering the next tile by its id would
+	 * have built {@code pv 2} a second time.
+	 *
+	 * <p>Compared normalized, the same reduction matching uses, so a command stored as
+	 * {@code "/PV  2"} still counts as vault 2 being taken. Entries with no command are not
+	 * counted: a blank normalizes to the empty string, which is not any vault's number.
+	 *
+	 * <p>Each taken number costs a distinct entry, so one more than the entry count is always free
+	 * and the search is bounded by it.
+	 */
+	private int nextFreeCommandNumber() {
+		Set<String> taken = new HashSet<>();
+
+		for (VaultEntry e : entries) {
+			String normalized = CommandMatcher.normalize(e.command);
+
+			if (!normalized.isEmpty()) {
+				taken.add(normalized);
+			}
+		}
+
+		String base = effectiveCommandBase();
+
+		for (int k = 1; k <= entries.size(); k++) {
+			if (!taken.contains(CommandMatcher.normalize(base + " " + k))) {
+				return k;
+			}
+		}
+
+		return entries.size() + 1;
+	}
+
 	/** Appends a vault with default name, command, icon and order position, and returns it. */
 	public VaultEntry createNext() {
 		int id = nextId();
+		int number = nextFreeCommandNumber();
 		VaultEntry e = new VaultEntry();
 		e.id = id;
-		e.displayName = "Vault " + id;
-		e.command = effectiveCommandBase() + " " + id; // stored without the leading slash
+		e.displayName = "Vault " + number;
+		e.command = effectiveCommandBase() + " " + number; // stored without the leading slash
 		e.iconItemId = "minecraft:chest";
 		e.sortIndex = nextSortIndex();
 		entries.add(e);

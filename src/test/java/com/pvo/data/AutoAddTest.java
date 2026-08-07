@@ -197,6 +197,22 @@ class AutoAddTest {
      * And the other half of that invariant: a command that already matches an entry is never a
      * candidate for auto-add in the first place, so the glue's two branches cannot both fire.
      */
+    /**
+     * The end-to-end shape of the duplicate-command bug auto-add made reachable: type "/pv 2", then
+     * press "+". Both tiles have to be live, meaning each one's command matches its own tile.
+     */
+    @Test void aTileAddedAfterAnAutoAddDoesNotInheritTheAutoAddedCommand() {
+        VaultProfile p = new VaultProfile();
+        VaultEntry autoAdded = AutoAdd.createFor(p, 2);   // id 1, command "pv 2"
+        VaultEntry pressedPlus = p.createNext();
+
+        assertNotEquals(CommandMatcher.normalize(autoAdded.command),
+                CommandMatcher.normalize(pressedPlus.command),
+                "the second tile would be permanently dead: first match wins");
+        assertEquals(OptionalInt.of(autoAdded.id), CommandMatcher.match("pv 2", p));
+        assertEquals(OptionalInt.of(pressedPlus.id), CommandMatcher.match(pressedPlus.command, p));
+    }
+
     @Test void anAlreadyMatchingCommandResolvesToTheSameTile() {
         VaultProfile p = new VaultProfile();
         VaultEntry made = AutoAdd.createFor(p, 5);
