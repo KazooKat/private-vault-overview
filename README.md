@@ -28,7 +28,7 @@ Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebinda
   and a two-click delete.
 - **The star** beside it bookmarks a vault without opening the editor at all.
 - **Bookmarked** vaults are pulled into a **★ Bookmarked** section at the top.
-- A vault nobody has opened yet is drawn in red, with a **NO DATA** watermark instead of a grid.
+- A vault nobody has opened yet is drawn in red, its cells empty, with a **NO DATA** watermark across them.
 - **Hovering a cell** names the item and tells you how many of it there are.
 
 ![A vault that has never been opened](docs/screenshots/gallery-nodata.png)
@@ -84,7 +84,7 @@ Two keys behave specially **while the box has focus**, both deliberately:
   shut the screen.
 - <kbd>Esc</kbd> clears the search and steps out of the box. A second press closes the gallery.
 
-Clicking anywhere in the gallery below the title bar also steps out of the box.
+Left-clicking anywhere in the gallery below the title bar also steps out of the box.
 
 ## Sorting, and dragging tiles into an order
 
@@ -268,7 +268,7 @@ profile written by an older build loads with no conversion step.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.0.0.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.1.0.jar`. Java 25 is required.
 
 ## Testing
 
