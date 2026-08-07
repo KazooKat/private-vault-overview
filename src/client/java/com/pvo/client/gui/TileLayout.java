@@ -110,6 +110,61 @@ public final class TileLayout {
 	}
 
 	/**
+	 * Which slot a tile dragged to {@code (mx, my)} would drop into.
+	 *
+	 * <p>{@code placed} is one section's tiles, already laid out, in their display order; the
+	 * cursor is in the same content space they are. The answer is an index into that list: 0 for
+	 * "before the first tile", {@code placed.size()} for "after the last". Callers turn it into the
+	 * id to land in front of, which is what {@code VaultProfile.moveBefore} takes.
+	 *
+	 * <p>The rule is the nearest tile by centre distance, then which half of it the cursor is on.
+	 * Doing it that way rather than by hit-testing rectangles means a cursor in the gap between two
+	 * tiles -- or below the row, or off the end of it -- still has an answer, and that answer is the
+	 * same from either side of the gap: past A's centre and before B's centre are the same slot.
+	 * Two tiles equally near resolve to the earlier one, so the answer never depends on iteration
+	 * luck.
+	 *
+	 * <p>One exception to nearest-centre: a cursor below every row is the end slot. Nearest-centre
+	 * alone would answer a drop under the left-hand column with "before the first tile", which is
+	 * the opposite of what letting go past the bottom of the section means.
+	 */
+	public static int insertionIndex(List<Placed> placed, double mx, double my) {
+		if (placed.isEmpty()) {
+			return 0;
+		}
+
+		int bottom = Integer.MIN_VALUE;
+
+		for (Placed p : placed) {
+			bottom = Math.max(bottom, p.rect().y() + p.rect().h());
+		}
+
+		if (my >= bottom) {
+			return placed.size();
+		}
+
+		int nearest = 0;
+		double nearestDistance = Double.MAX_VALUE;
+
+		for (int i = 0; i < placed.size(); i++) {
+			Rect r = placed.get(i).rect();
+			double dx = mx - (r.x() + r.w() / 2.0);
+			double dy = my - (r.y() + r.h() / 2.0);
+			// Squared: comparing distances never needs the square root, and skipping it keeps this
+			// exact for the integer coordinates every rect here actually holds.
+			double distance = dx * dx + dy * dy;
+
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearest = i;
+			}
+		}
+
+		Rect r = placed.get(nearest).rect();
+		return mx < r.x() + r.w() / 2.0 ? nearest : nearest + 1;
+	}
+
+	/**
 	 * The single pass that defines the layout. {@link #layout}, {@link #sections} and
 	 * {@link #contentHeight} all run it and keep different parts of the answer, so the three can
 	 * never disagree about where a tile is -- a tile drawn somewhere its hit test does not cover

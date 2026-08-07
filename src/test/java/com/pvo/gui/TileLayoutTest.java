@@ -4,6 +4,7 @@ import com.pvo.client.gui.TileLayout;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -137,5 +138,109 @@ class TileLayoutTest {
         assertFalse(r.contains(40, 20));
         assertFalse(r.contains(10, 60));
         assertTrue(r.contains(39.9, 59.9));
+    }
+
+    // ------------------------------------------------------------------ insertionIndex
+
+    /** Wide enough for six columns, so any of these fits on one row. */
+    private static final int WIDE = 800;
+
+    /** The first {@code n} normal tiles of a real layout, with the trailing "+" tile dropped. */
+    private static List<TileLayout.Placed> oneRow(int n) {
+        var ids = IntStream.rangeClosed(1, n).boxed().toList();
+        return TileLayout.layout(List.of(), ids, WIDE, 0).subList(0, n);
+    }
+
+    private static double centerX(TileLayout.Placed p) {
+        return p.rect().x() + p.rect().w() / 2.0;
+    }
+
+    private static double centerY(TileLayout.Placed p) {
+        return p.rect().y() + p.rect().h() / 2.0;
+    }
+
+    /** A section with nothing in it has exactly one slot, and it is the first one. */
+    @Test void insertionIntoAnEmptySectionIsZero() {
+        assertEquals(0, TileLayout.insertionIndex(List.of(), 100, 100));
+    }
+
+    @Test void insertionBeforeTheFirstTile() {
+        var row = oneRow(3);
+        assertEquals(0, TileLayout.insertionIndex(row, row.get(0).rect().x(), centerY(row.get(0))));
+    }
+
+    @Test void insertionPastTheLastTileIsTheEndSlot() {
+        var row = oneRow(3);
+        var last = row.get(2);
+        assertEquals(3, TileLayout.insertionIndex(row, last.rect().x() + last.rect().w() + 20, centerY(last)));
+    }
+
+    /**
+     * The gap between two tiles must read the same from either side of it. Nearest-centre gives
+     * that for free -- past A's centre and before B's centre are the same slot -- and it is the
+     * property that stops the insertion line flickering between two answers as the cursor crosses.
+     */
+    @Test void insertionInAGapAgreesFromBothSides() {
+        var row = oneRow(3);
+        double y = centerY(row.get(0));
+        double leftEdgeOfB = row.get(1).rect().x();
+        double rightEdgeOfA = row.get(0).rect().x() + row.get(0).rect().w();
+
+        assertEquals(1, TileLayout.insertionIndex(row, rightEdgeOfA + 1, y), "just past A");
+        assertEquals(1, TileLayout.insertionIndex(row, leftEdgeOfB - 1, y), "just before B");
+        assertEquals(1, TileLayout.insertionIndex(row, (rightEdgeOfA + leftEdgeOfB) / 2.0, y), "mid-gap");
+    }
+
+    /** A tile's own centre is where the answer flips from "before it" to "after it". */
+    @Test void aTileCentreIsTheTippingPoint() {
+        var row = oneRow(3);
+        double cx = centerX(row.get(1));
+        double y = centerY(row.get(1));
+
+        assertEquals(1, TileLayout.insertionIndex(row, cx - 1, y));
+        assertEquals(2, TileLayout.insertionIndex(row, cx, y));
+    }
+
+    /**
+     * A drop below the whole grid is a drop at the end. Nearest-centre alone would answer a drop
+     * under the left-hand column with "before the first tile", which is the opposite of what
+     * letting go past the bottom of the section means.
+     */
+    @Test void insertionBelowEveryRowIsTheEndSlot() {
+        var row = oneRow(3);
+        int bottom = row.get(0).rect().y() + row.get(0).rect().h();
+
+        assertEquals(3, TileLayout.insertionIndex(row, 10, bottom));
+        assertEquals(3, TileLayout.insertionIndex(row, 10, bottom + 200));
+    }
+
+    /** Two rows: the near row wins, so a drop on row two cannot land at the front of row one. */
+    @Test void insertionPrefersTheNearerRow() {
+        // Exactly two columns, so ids 1..4 wrap into two rows of two.
+        int twoCols = TileLayout.TILE_W * 2 + TileLayout.GAP * 3;
+        var tiles = TileLayout.layout(List.of(), List.of(1, 2, 3, 4), twoCols, 0).subList(0, 4);
+
+        assertTrue(tiles.get(2).rect().y() > tiles.get(0).rect().y(), "expected id 3 on the second row");
+        assertEquals(2, TileLayout.insertionIndex(tiles, tiles.get(2).rect().x(), centerY(tiles.get(2))));
+        assertEquals(0, TileLayout.insertionIndex(tiles, tiles.get(0).rect().x(), centerY(tiles.get(0))));
+    }
+
+    /**
+     * Sweeping across a row never goes backwards and never leaves the valid range. An index past
+     * the list would index the target tile out of bounds at the drop.
+     */
+    @Test void insertionIsMonotonicAndInRangeAcrossARow() {
+        var row = oneRow(4);
+        double y = centerY(row.get(0));
+        int previous = 0;
+
+        for (double x = 0; x < WIDE; x += 3) {
+            int index = TileLayout.insertionIndex(row, x, y);
+            assertTrue(index >= 0 && index <= row.size(), "index " + index + " out of range at x=" + x);
+            assertTrue(index >= previous, "index went backwards at x=" + x);
+            previous = index;
+        }
+
+        assertEquals(row.size(), previous, "the far right of the row must reach the end slot");
     }
 }

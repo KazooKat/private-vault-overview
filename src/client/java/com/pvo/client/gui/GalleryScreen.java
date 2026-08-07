@@ -27,10 +27,10 @@ import org.joml.Matrix3x2fStack;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The vault gallery: every configured vault as a tile showing what was last seen inside it.
@@ -47,6 +47,30 @@ public class GalleryScreen extends Screen {
 
 	/** Wide enough for the word "Settings" with a button's worth of padding around it. */
 	private static final int SETTINGS_W = 60;
+
+	/** Air either side of a title-bar button's label, and between two of them. */
+	private static final int BUTTON_PAD = 10;
+	private static final int BUTTON_GAP = 4;
+
+	/**
+	 * How far the cursor may wander between press and release and still count as a click rather
+	 * than a drag. A few pixels, because a mouse moves a little under a deliberate click and
+	 * running the wrong vault's command is a worse outcome than a drag that does nothing.
+	 */
+	private static final int DRAG_SLOP = 4;
+
+	/** The bar marking where a dropped tile would land. */
+	private static final int INSERT_BAR_W = 2;
+
+	/** Entry ids start at 1, so zero is free to mean "no press is in flight". */
+	private static final int NO_PRESS = 0;
+
+	/**
+	 * The {@code targetIdOrMinusOne} that {@code VaultProfile.moveBefore} reads as the end slot.
+	 * Numerically the same as {@link TileLayout#PLUS_ID} and unrelated to it -- one names a tile,
+	 * the other names a position -- so it is spelled out separately rather than shared.
+	 */
+	private static final int DROP_AT_END = -1;
 
 	/** 12/16 -- an item's natural 16px shrunk to one {@link TileLayout#CELL}. */
 	private static final float ITEM_SCALE = 0.75f;
@@ -89,6 +113,16 @@ public class GalleryScreen extends Screen {
 	/** White, and drawn with the font's shadow, because the digits sit on top of item sprites. */
 	private static final int COL_COUNT = 0xFFFFFFFF;
 
+	// The tile riding the cursor mid-drag. Alpha is load-bearing and it really does blend:
+	// GuiGraphicsExtractor.fill draws on RenderPipelines.GUI, whose colour target is
+	// BlendFunction.TRANSLUCENT. Sheer enough to read what is underneath, solid enough to read as
+	// a tile rather than as a smudge.
+	private static final int COL_GHOST_BG = 0xB02B2B2B;
+	private static final int COL_GHOST_BORDER = 0xE0FFFFFF;
+
+	/** The insertion marker: gold, the colour this gallery already uses for "this one". */
+	private static final int COL_INSERT_BAR = 0xFFFFD700;
+
 	// A vault nobody has opened yet is drawn in red throughout -- background, cells and watermark
 	// alike -- so "there is nothing here to show you" reads at a glance across a full gallery
 	// rather than only from the small grey watermark it used to be. The hover pair keeps the same
@@ -107,6 +141,29 @@ public class GalleryScreen extends Screen {
 
 	private int scrollY;
 
+	/**
+	 * The vault a left press landed on inside a tile body while custom sorting is on, or
+	 * {@link #NO_PRESS}. Written in {@link #mouseClicked} and nowhere else, which is the point:
+	 * {@link #mouseDragged} is a separate callback with no way of knowing that mouseClicked
+	 * returned early on the star or the pencil, so only a press that reached the body branch
+	 * leaves a draggable tile behind.
+	 */
+	private int pressedId = NO_PRESS;
+
+	private double pressX;
+	private double pressY;
+
+	/** Where inside the tile the cursor took hold, so the ghost hangs off the same point. */
+	private int grabOffsetX;
+	private int grabOffsetY;
+
+	/** Set once the cursor has left the {@link #DRAG_SLOP} circle; sticky until the button rises. */
+	private boolean dragging;
+
+	/** The latest cursor position, which is where the ghost and the insertion bar are drawn. */
+	private double dragX;
+	private double dragY;
+
 	public GalleryScreen() {
 		super(Component.literal("Vaults"));
 	}
@@ -114,52 +171,121 @@ public class GalleryScreen extends Screen {
 	// ---------------------------------------------------------------- layout
 
 	/**
-	 * Builds the title bar's Settings button.
+	 * Builds the title bar's two buttons: the sort-mode toggle and Settings.
 	 *
-	 * <p>A real widget rather than another hand-tested zone, unlike the tiles': it sits in the
-	 * title bar, outside the scissored viewport the tile hit-testing is written against, and
+	 * <p>Real widgets rather than more hand-tested zones, unlike the tiles': they sit in the title
+	 * bar, outside the scissored viewport the tile hit-testing is written against, and
 	 * {@link #mouseClicked} hands everything above {@link #TITLE_BAR_H} straight to the base class
 	 * for exactly that reason.
 	 *
-	 * <p>The word, not a gear glyph. The tiles lean on ★, ✎ and + because each sits where its
-	 * meaning is obvious; a lone ⚙ in a bar has no such context and would read as tofu if the font
-	 * ever missed it, which is the house call made elsewhere in this mod.
+	 * <p>Words, not glyphs. The tiles lean on ★, ✎ and + because each sits where its meaning is
+	 * obvious; a lone ⚙ or ⇅ in a bar has no such context and would read as tofu if the font ever
+	 * missed it, which is the house call made elsewhere in this mod.
+	 *
+	 * <p>Also runs on resize, which is why the drag state is dropped here: every rect the drag was
+	 * measured against has just moved.
 	 */
 	@Override
 	protected void init() {
+		clearDrag();
+
+		// Sized from the longer of the two labels rather than from a constant, so the button
+		// cannot end up narrower than the word it has to show after a relabel.
+		int sortW = Math.max(font.width(sortText(false)), font.width(sortText(true))) + BUTTON_PAD;
+
+		addRenderableWidget(Button.builder(Component.literal(sortText(ProfileManager.current().customSort)),
+						this::toggleSort)
+				.bounds(width - SETTINGS_W - TileLayout.GAP - BUTTON_GAP - sortW, 0, sortW, TITLE_BAR_H)
+				.build());
+
 		addRenderableWidget(Button.builder(Component.literal("Settings"), b -> openSettings())
 				.bounds(width - SETTINGS_W - TileLayout.GAP, 0, SETTINGS_W, TITLE_BAR_H)
 				.build());
+	}
+
+	private static String sortText(boolean customSort) {
+		return customSort ? "Sort: Custom" : "Sort: Numeric";
+	}
+
+	/**
+	 * Flips the sort mode and saves.
+	 *
+	 * <p>Through {@code setCustomSort} rather than by assigning the field: turning custom sorting
+	 * on is what stamps an order onto a profile written before sort indices existed, and a bare
+	 * assignment here would leave the first drag with every tile at position 0 and nothing to
+	 * insert between. The same call backs the Settings screen's toggle.
+	 *
+	 * <p>Relabelled from what the profile ended up holding rather than from the value just written,
+	 * so the button can only say what is actually in force.
+	 */
+	private void toggleSort(Button button) {
+		VaultProfile profile = ProfileManager.current();
+		profile.setCustomSort(!profile.customSort);
+		ProfileManager.saveCurrent();
+		button.setMessage(Component.literal(sortText(profile.customSort)));
+		clearDrag();
 	}
 
 	private void openSettings() {
 		minecraft.gui.setScreen(new SettingsScreen());
 	}
 
-	/** Bookmarked ids in numeric order; the rest keep the profile's own order. */
+	/**
+	 * The bookmarked ids, in profile order. The bookmarked/normal split happens after the ordering
+	 * and not instead of it, so a bookmarked vault keeps its place relative to the other
+	 * bookmarked ones whichever sort mode is on.
+	 */
 	private List<Integer> favoriteIds() {
-		List<Integer> ids = new ArrayList<>();
-
-		for (VaultEntry e : ProfileManager.current().entries) {
-			if (e.bookmarked) {
-				ids.add(e.id);
-			}
-		}
-
-		Collections.sort(ids);
-		return ids;
+		return sectionIds(true);
 	}
 
 	private List<Integer> normalIds() {
+		return sectionIds(false);
+	}
+
+	private List<Integer> sectionIds(boolean bookmarked) {
+		VaultProfile profile = ProfileManager.current();
 		List<Integer> ids = new ArrayList<>();
 
-		for (VaultEntry e : ProfileManager.current().entries) {
-			if (!e.bookmarked) {
-				ids.add(e.id);
+		for (int id : profile.orderedIds(profile.customSort)) {
+			VaultEntry e = profile.byId(id);
+
+			if (e != null && e.bookmarked == bookmarked) {
+				ids.add(id);
 			}
 		}
 
 		return ids;
+	}
+
+	/**
+	 * One section's tiles, in display order, without the "+" tile.
+	 *
+	 * <p>Filtered by id membership rather than sliced out of the full layout by index: the "+"
+	 * tile falls out for free, and nothing here has to know where in the layout each section
+	 * starts.
+	 */
+	private List<TileLayout.Placed> sectionTiles(boolean bookmarked) {
+		List<Integer> favorites = favoriteIds();
+		List<Integer> normals = normalIds();
+		Set<Integer> wanted = Set.copyOf(bookmarked ? favorites : normals);
+
+		return TileLayout.layout(favorites, normals, width, scrollY).stream()
+				.filter(p -> wanted.contains(p.entryId()))
+				.toList();
+	}
+
+	/**
+	 * Is a screen-space y inside the bookmarked section rather than the normal one?
+	 *
+	 * <p>The two sections are stacked, so the boundary is the "Vaults" heading -- the last one
+	 * {@link TileLayout#sections} emits and the only one it always emits. Asked of empty space as
+	 * well as of tiles, which is why it is a band test and not a hit test: a drop in the gap below
+	 * the last bookmarked row is still a drop in that section.
+	 */
+	private boolean overFavorites(double my) {
+		List<TileLayout.Section> sections = TileLayout.sections(favoriteIds(), normalIds(), width, scrollY);
+		return my - TITLE_BAR_H < sections.get(sections.size() - 1).y();
 	}
 
 	/** Height of the scrollable area below the title bar. */
@@ -209,6 +335,10 @@ public class GalleryScreen extends Screen {
 
 		boolean showCounts = profile.showStackNumbers || leftShiftDown();
 
+		// Null unless a drag is genuinely in flight past the slop circle. Resolved once: the
+		// insertion bar and the ghost must agree about which tile is being carried.
+		VaultEntry dragged = dragging ? profile.byId(pressedId) : null;
+
 		// The bar is filled before the widgets are drawn, not after. super.extractRenderState is
 		// what draws registered widgets, so the Settings button sitting in this bar would be
 		// painted over by a background filled afterwards -- the order here is the z-order.
@@ -256,15 +386,71 @@ public class GalleryScreen extends Screen {
 					hoveredStack = cellStack;
 				}
 			}
+
+			// Inside the scissor with the tiles it points between, so it clips at the title bar
+			// the same way they do.
+			if (dragged != null) {
+				drawInsertionBar(g, dragged);
+			}
 		} finally {
 			// Balanced even if a tile throws: an unbalanced scissor breaks every later screen.
 			g.disableScissor();
 		}
 
-		if (!hoveredStack.isEmpty()) {
+		// Last, and outside the scissor: the carried tile follows the cursor everywhere, including
+		// over the title bar, and nothing may be drawn on top of it.
+		if (dragged != null) {
+			drawGhost(g, dragged);
+		} else if (!hoveredStack.isEmpty()) {
+			// Suppressed mid-drag: a tooltip about whatever the ghost happens to be passing over
+			// answers a question nobody asked while a tile is in hand.
 			g.setTooltipForNextFrame(font, countedTooltip(hoveredStack), hoveredStack.getTooltipImage(),
 					mouseX, mouseY, hoveredStack.get(DataComponents.TOOLTIP_STYLE));
 		}
+	}
+
+	/**
+	 * The bar showing where the carried tile would land, in the gap it would land in.
+	 *
+	 * <p>Drawn only when the cursor is in the dragged tile's own section, which is exactly when
+	 * releasing would move anything: {@link #drop} gates on the same two tests, so the marker
+	 * cannot promise a move that the release then declines to make.
+	 */
+	private void drawInsertionBar(GuiGraphicsExtractor g, VaultEntry dragged) {
+		List<TileLayout.Placed> section = sectionTiles(dragged.bookmarked);
+
+		if (section.isEmpty() || overFavorites(dragY) != dragged.bookmarked) {
+			return;
+		}
+
+		int index = TileLayout.insertionIndex(section, dragX, dragY - TITLE_BAR_H);
+		boolean atEnd = index == section.size();
+		TileLayout.Rect r = onScreen(section.get(atEnd ? section.size() - 1 : index).rect());
+
+		// Centred in the gap either before that tile or after the last one, so the bar reads as
+		// "between these two" rather than as an outline on one of them.
+		int x = (atEnd ? r.x() + r.w() : r.x() - TileLayout.GAP) + TileLayout.GAP / 2 - INSERT_BAR_W / 2;
+		g.fill(x, r.y(), x + INSERT_BAR_W, r.y() + r.h(), COL_INSERT_BAR);
+	}
+
+	/**
+	 * The tile riding the cursor: a translucent body, its border, its icon and its name.
+	 *
+	 * <p>No mini grid, deliberately. Ghosting a grid of empty cells would say "this vault has
+	 * nothing in it", which is the one thing the marker must not claim about a vault it is only
+	 * carrying -- and the items themselves cannot be drawn translucent, since {@code g.item} has
+	 * no alpha to give. Header plus outline is enough to tell which tile is in hand.
+	 */
+	private void drawGhost(GuiGraphicsExtractor g, VaultEntry entry) {
+		int x = (int) dragX - grabOffsetX;
+		int y = (int) dragY - grabOffsetY;
+
+		g.fill(x, y, x + TileLayout.TILE_W, y + TileLayout.TILE_H, COL_GHOST_BG);
+		g.outline(x, y, TileLayout.TILE_W, TileLayout.TILE_H, COL_GHOST_BORDER);
+		g.item(iconFor(entry), x + 8, y + 2);
+
+		String name = entry.displayName == null ? "" : entry.displayName;
+		g.text(font, font.plainSubstrByWidth(name, nameWidth()), x + 28, y + 6, COL_NAME);
 	}
 
 	/**
@@ -595,11 +781,124 @@ public class GalleryScreen extends Screen {
 				return true;
 			}
 
-			runVault(entry);
+			// Numeric mode is untouched by any of the drag machinery: the command runs on the
+			// press, exactly as it always has, and pressedId stays NO_PRESS so mouseDragged and
+			// mouseReleased below fall straight through to the base class.
+			if (!ProfileManager.current().customSort) {
+				runVault(entry);
+				return true;
+			}
+
+			// Custom mode: this press might be the start of a drag, so nothing happens until the
+			// button comes up. This is the only place pressedId is set -- see its field comment.
+			pressedId = entry.id;
+			pressX = mx;
+			pressY = my;
+			dragX = mx;
+			dragY = my;
+			grabOffsetX = (int) (mx - r.x());
+			grabOffsetY = (int) (my - r.y());
+			dragging = false;
 			return true;
 		}
 
 		return super.mouseClicked(event, doubleClick);
+	}
+
+	/**
+	 * Tracks the carried tile.
+	 *
+	 * <p>The event carries the cursor's current position -- confirmed against
+	 * {@code MouseHandler.handleAccumulatedMovement}, which builds it from the scaled window
+	 * coordinates and passes the accumulated deltas separately -- so the two delta arguments are
+	 * not needed here and are only forwarded when this is not our drag.
+	 */
+	@Override
+	public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
+		if (pressedId == NO_PRESS || event.button() != 0) {
+			return super.mouseDragged(event, deltaX, deltaY);
+		}
+
+		dragX = event.x();
+		dragY = event.y();
+		dragging = dragging || beyondSlop(dragX, dragY);
+		return true;
+	}
+
+	/**
+	 * Ends the press: a click runs the vault, a drag drops it.
+	 *
+	 * <p>Only reachable with a press in flight, which only custom mode can create. Note that the
+	 * release is delivered to whatever screen is current, so a press that opened the editor never
+	 * arrives here at all.
+	 */
+	@Override
+	public boolean mouseReleased(MouseButtonEvent event) {
+		if (pressedId == NO_PRESS || event.button() != 0) {
+			return super.mouseReleased(event);
+		}
+
+		int id = pressedId;
+		// The sticky flag or the release point, whichever says drag. They cannot disagree in
+		// practice -- every movement raises mouseDragged -- but a click must never be decided by
+		// a callback that might not have run.
+		boolean wasDrag = dragging || beyondSlop(event.x(), event.y());
+		clearDrag();
+
+		VaultEntry entry = ProfileManager.current().byId(id);
+
+		if (entry == null) {
+			// Deleted underneath the press. Swallow it rather than act on the wrong vault.
+			return true;
+		}
+
+		if (wasDrag) {
+			drop(entry, event.x(), event.y());
+		} else {
+			runVault(entry);
+		}
+
+		return true;
+	}
+
+	/** Has the cursor left the slop circle around the press? Squared, so no square root. */
+	private boolean beyondSlop(double x, double y) {
+		double dx = x - pressX;
+		double dy = y - pressY;
+		return dx * dx + dy * dy > (double) DRAG_SLOP * DRAG_SLOP;
+	}
+
+	private void clearDrag() {
+		pressedId = NO_PRESS;
+		dragging = false;
+	}
+
+	/**
+	 * Lands a dragged tile in the slot under the cursor.
+	 *
+	 * <p>Within its own section only. A bookmarked vault dropped among the normal ones is not a
+	 * request to un-bookmark it -- the star is how that is asked -- so a cross-section drop does
+	 * nothing at all, and the insertion bar stops being drawn as soon as the cursor crosses the
+	 * boundary so that the refusal is visible before the button is released.
+	 *
+	 * <p>The end slot is passed on as {@link #DROP_AT_END}, which moves the vault to the end of
+	 * the profile's whole order rather than of its section. For the normal section those are the
+	 * same place. For the bookmarked one it is still last among the bookmarked vaults, since the
+	 * sections are filtered out of that one order -- it simply also sits behind the normal ones in
+	 * an ordering nobody sees while it stays bookmarked.
+	 */
+	private void drop(VaultEntry entry, double mx, double my) {
+		List<TileLayout.Placed> section = sectionTiles(entry.bookmarked);
+
+		if (section.isEmpty() || overFavorites(my) != entry.bookmarked) {
+			return;
+		}
+
+		int index = TileLayout.insertionIndex(section, mx, my - TITLE_BAR_H);
+		int targetId = index < section.size() ? section.get(index).entryId() : DROP_AT_END;
+
+		ProfileManager.current().moveBefore(entry.id, targetId);
+		ProfileManager.saveCurrent();
 	}
 
 	/** Closes the gallery and sends the vault's command, so the container opens over the world. */

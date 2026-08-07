@@ -88,9 +88,14 @@ public class SettingsScreen extends Screen {
 				v -> ProfileManager.current().showStackNumbers = v));
 		y += ROW_H + GAP;
 
+		// Through setCustomSort, not a bare field write: turning custom sorting on is what stamps
+		// an order onto a profile written before sort indices existed. Assigning the field here
+		// would leave that profile with every tile at position 0 -- an order nothing can be
+		// dragged into -- while the gallery's own toggle, which does call it, worked fine. Two
+		// toggles, one seam.
 		addRenderableWidget(toggle("Custom sort", y,
 				() -> ProfileManager.current().customSort,
-				v -> ProfileManager.current().customSort = v));
+				v -> ProfileManager.current().setCustomSort(v)));
 		y += ROW_H + GAP;
 
 		addRenderableWidget(toggle("Auto-add typed vaults", y,

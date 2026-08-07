@@ -1,6 +1,7 @@
 package com.pvo.client.data;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -156,5 +157,119 @@ public class VaultProfile {
 
 	public void delete(int id) {
 		entries.removeIf(e -> e.id == id);
+	}
+
+	// ---------------------------------------------------------------- tile order
+
+	/**
+	 * Every vault's id, in the order its tile should appear.
+	 *
+	 * <p>Numeric mode is by id, not by the order the entries happen to sit in the file: two vaults
+	 * are told apart by their id everywhere else, and a hand-edited profile whose entries are out
+	 * of file order would otherwise show a numbering that skips about.
+	 *
+	 * <p>Custom mode is by {@link VaultEntry#sortIndex}, ties broken by id. The tie-break is what
+	 * makes a profile written before that field existed -- every index 0 -- come back in exactly
+	 * the order it already had, rather than in whatever order the sort happened to leave it.
+	 *
+	 * <p>The bookmarked/normal split is not applied here. It is the caller's, and it happens after
+	 * this, so a bookmarked vault keeps its place relative to the other bookmarked ones.
+	 */
+	public List<Integer> orderedIds(boolean customSort) {
+		Comparator<VaultEntry> order = customSort
+				? Comparator.comparingInt((VaultEntry e) -> e.sortIndex).thenComparingInt(e -> e.id)
+				: Comparator.comparingInt(e -> e.id);
+
+		return entries.stream().sorted(order).map(e -> e.id).toList();
+	}
+
+	/**
+	 * Moves one vault's tile to sit immediately before another's, and renumbers every
+	 * {@link VaultEntry#sortIndex} to 0..n-1 afterwards.
+	 *
+	 * <p>The renumber is not tidiness. Every drop starts by reading the current order, so leaving
+	 * gaps or ties behind would make the next drop's starting point depend on the history of the
+	 * ones before it; contiguous from zero means each drop starts from exactly what is on screen.
+	 *
+	 * @param draggedId          the vault being moved. Unknown here means the profile changed
+	 *                           underneath the drag, and nothing is touched -- not even the
+	 *                           renumber, since there is no move to record.
+	 * @param targetIdOrMinusOne the vault to land in front of, or {@code -1} for the end slot. An
+	 *                           id no longer in the profile is treated as the end slot too: the
+	 *                           tile it named is gone, and the end is the answer that loses no
+	 *                           other vault's position.
+	 */
+	public void moveBefore(int draggedId, int targetIdOrMinusOne) {
+		if (byId(draggedId) == null) {
+			return;
+		}
+
+		if (draggedId == targetIdOrMinusOne) {
+			// Dropped on itself. Still renumbered, so "after a move the indices are 0..n-1" holds
+			// for every call rather than for all but this one.
+			applyOrder(orderedIds(true));
+			return;
+		}
+
+		List<Integer> order = new ArrayList<>(orderedIds(true));
+		order.remove(Integer.valueOf(draggedId));
+
+		int at = order.indexOf(targetIdOrMinusOne);
+
+		if (at < 0) {
+			order.add(draggedId);
+		} else {
+			order.add(at, draggedId);
+		}
+
+		applyOrder(order);
+	}
+
+	/**
+	 * Turns custom sorting on or off, stamping an order onto the entries when it goes on and they
+	 * do not already carry one.
+	 *
+	 * <p>This is the only supported way to write {@link #customSort}, and the reason is the legacy
+	 * profile: written before {@link VaultEntry#sortIndex} existed, every entry reads back 0. That
+	 * displays correctly -- the tie-break sorts it by id -- but it is not an order anything can be
+	 * inserted into, because "before the third tile" and "before the first" are the same position.
+	 * Stamping 0..n-1 at the moment the mode is switched on, in the order the player was looking at
+	 * a frame earlier, gives the first drag something to insert between.
+	 *
+	 * <p>"Do not already carry one" is measured as distinctness, not as "equals 0..n-1": distinct
+	 * indices are an order, gaps and all, and overwriting them would throw away an arrangement the
+	 * player made by hand the first time they turned the mode off and on again.
+	 */
+	public void setCustomSort(boolean on) {
+		customSort = on;
+
+		if (on && !hasDistinctSortIndices()) {
+			// Numeric order, deliberately: it is what was on screen the instant before the switch,
+			// so turning the mode on never makes the gallery jump.
+			applyOrder(orderedIds(false));
+		}
+	}
+
+	private boolean hasDistinctSortIndices() {
+		Set<Integer> seen = new HashSet<>();
+
+		for (VaultEntry e : entries) {
+			if (!seen.add(e.sortIndex)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/** Writes {@code order} onto the entries as sort indices 0..n-1. */
+	private void applyOrder(List<Integer> order) {
+		for (int i = 0; i < order.size(); i++) {
+			VaultEntry e = byId(order.get(i));
+
+			if (e != null) {
+				e.sortIndex = i;
+			}
+		}
 	}
 }
