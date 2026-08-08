@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.Window;
 import com.pvo.client.PvoClient;
+import com.pvo.client.data.ColorPalette;
 import com.pvo.client.data.ColorParse;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
@@ -71,6 +72,18 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	private static final int PICKER_CELL = 18;
 	private static final int PICKER_COLS = 9;
 	private static final int PICKER_GRID_TOP = 56;
+
+	// The editor's column and preset-swatch geometry, duplicated from EditVaultScreen the same way
+	// the picker constants above are from IconPickerScreen. EDITOR_BLOCK_H is that screen's
+	// BLOCK_H spelled out: three captioned rows, the palette and its gap, two button rows, and the
+	// bottom row. If the editor's layout changes, the swatch click below misses and the colour
+	// assertion says so.
+	private static final int EDITOR_COL_W = 200;
+	private static final int EDITOR_MIN_TOP = 34;
+	private static final int EDITOR_BLOCK_H = (11 + 20 + 8) * 3 + (32 + 8) + (20 + 8) * 2 + 20;
+	private static final int EDITOR_PALETTE_OFFSET = (11 + 20 + 8) * 3;
+	private static final int EDITOR_SWATCH_PITCH = 16;
+	private static final int EDITOR_SWATCH = 12;
 
 	/** Long enough for the container's contents packet to land and be snapshotted repeatedly. */
 	private static final int CAPTURE_SETTLE_TICKS = 40;
@@ -480,11 +493,30 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		closeGallery(context);
 	}
 
-	/** A hex color typed into the editor's color field, and the tile it tints. */
+	/** A preset swatch clicked, then a hex color typed over it, and the tile the color tints. */
 	private void vaultColor(ClientGameTestContext context) {
 		openEditor(context, 1);
 
-		// Name, command, color: two tabs from the name box, which holds initial focus.
+		// The first preset swatch -- white, the first dye colour -- clicked at its centre. The
+		// click goes through the editor's own mouseClicked, which types the hex value into the
+		// field, so the entry ends up holding the palette's first colour by the same path a
+		// keystroke writes it.
+		int[] swatch = context.computeOnClient(client -> {
+			Screen screen = client.gui.screen();
+			int left = (screen.width - EDITOR_COL_W) / 2;
+			int top = Math.max(EDITOR_MIN_TOP, (screen.height - EDITOR_BLOCK_H) / 2) + EDITOR_PALETTE_OFFSET;
+			return new int[] { left + EDITOR_SWATCH / 2, top + EDITOR_SWATCH / 2 };
+		});
+		clickAt(context, swatch[0], swatch[1]);
+
+		int preset = context.computeOnClient(client -> ProfileManager.current().byId(1).colorArgb);
+		assertTrue(preset == ColorPalette.COLORS[0],
+				"clicking the first swatch should store the palette's first colour, stored 0x"
+						+ Integer.toHexString(preset));
+
+		// Name, command, color: two tabs from the name box, which holds initial focus. The typed
+		// colour below overwrites the preset, which is the field and the swatches being one
+		// mechanism -- and it keeps the orange tile the gallery screenshot expects.
 		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
 		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
 
@@ -625,32 +657,49 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * The pinned ender chest: where its section sits, that {@code /ec} opens and captures into it,
-	 * and that the setting takes the whole section away.
+	 * The pinned ender chest: that it sits in the bookmarked row flush right, that {@code /ec}
+	 * opens and captures into it, and that the setting takes the tile away entirely.
 	 */
 	private void enderChestTile(ClientGameTestContext context) {
 		openGallery(context);
 
-		int[] labels = context.computeOnClient(client -> {
+		// { ender x, ender y, right edge the tile should sit against, first bookmarked tile's y,
+		//   count of "Ender Chest" headings } -- the old pinned section must be gone as a heading
+		// and present as a tile, in line with the bookmarks.
+		int[] merged = context.computeOnClient(client -> {
 			Screen screen = client.gui.screen();
 			Layout l = galleryLayout();
-			int ender = Integer.MIN_VALUE;
-			int favorites = Integer.MIN_VALUE;
+			int enderX = Integer.MIN_VALUE;
+			int enderY = Integer.MIN_VALUE;
+			int favY = Integer.MIN_VALUE;
+			int enderHeadings = 0;
 
-			for (TileLayout.Section s : l.metrics().sections(l.enderId(), l.favorites(), l.normals(), screen.width, 0)) {
-				if (TileLayout.ENDER_LABEL.equals(s.label())) {
-					ender = s.y();
-				} else if (TileLayout.FAVORITES_LABEL.equals(s.label())) {
-					favorites = s.y();
+			for (TileLayout.Placed p : l.metrics().layout(l.enderId(), l.favorites(), l.normals(), screen.width, 0)) {
+				if (p.entryId() == VaultProfile.ENDER_ID) {
+					enderX = p.rect().x();
+					enderY = p.rect().y();
+				} else if (!l.favorites().isEmpty() && p.entryId() == l.favorites().get(0)) {
+					favY = p.rect().y();
 				}
 			}
 
-			return new int[] { ender, favorites };
+			for (TileLayout.Section s : l.metrics().sections(l.enderId(), l.favorites(), l.normals(), screen.width, 0)) {
+				if ("Ender Chest".equals(s.label())) {
+					enderHeadings++;
+				}
+			}
+
+			int rightEdge = screen.width - TileLayout.GAP - l.metrics().tileW();
+			return new int[] { enderX, enderY, rightEdge, favY, enderHeadings };
 		});
 
-		assertTrue(labels[1] != Integer.MIN_VALUE, "this phase needs a bookmarked section for the pinned one to beat");
-		assertTrue(labels[0] != Integer.MIN_VALUE && labels[0] < labels[1],
-				"the pinned section should sit above the bookmarked one, at y " + labels[0] + " against " + labels[1]);
+		assertTrue(merged[4] == 0, "the ender chest should no longer have a heading of its own");
+		assertTrue(merged[0] != Integer.MIN_VALUE, "the pinned tile should still be laid out");
+		assertTrue(merged[0] == merged[2],
+				"the pinned tile should sit flush right, at x " + merged[0] + " against " + merged[2]);
+		assertTrue(merged[3] != Integer.MIN_VALUE, "this phase needs a bookmarked tile to share the row with");
+		assertTrue(merged[1] == merged[3],
+				"the pinned tile should share the bookmarked row, at y " + merged[1] + " against " + merged[3]);
 
 		closeGallery(context);
 
@@ -692,14 +741,14 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		screenshot(context, "gallery-ender");
 		closeGallery(context);
 
-		// Off, and the section goes entirely -- the tile is not merely hidden inside an empty one.
+		// Off, and the tile goes entirely -- not merely drawn blank in the row it used to share.
 		toggleSetting(context, "Ender chest tile: On");
 		boolean hidden = context.computeOnClient(client -> {
 			Screen screen = client.gui.screen();
 			Layout l = galleryLayout();
 
-			for (TileLayout.Section s : l.metrics().sections(l.enderId(), l.favorites(), l.normals(), screen.width, 0)) {
-				if (TileLayout.ENDER_LABEL.equals(s.label())) {
+			for (TileLayout.Placed p : l.metrics().layout(l.enderId(), l.favorites(), l.normals(), screen.width, 0)) {
+				if (p.entryId() == VaultProfile.ENDER_ID) {
 					return false;
 				}
 			}
@@ -707,7 +756,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			return true;
 		});
 
-		assertTrue(hidden, "turning the setting off should leave no ender chest section at all");
+		assertTrue(hidden, "turning the setting off should leave no ender chest tile at all");
 		screenshot(context, "gallery-no-ender");
 		closeGallery(context);
 

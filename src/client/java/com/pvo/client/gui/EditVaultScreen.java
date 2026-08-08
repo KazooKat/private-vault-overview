@@ -1,5 +1,6 @@
 package com.pvo.client.gui;
 
+import com.pvo.client.data.ColorPalette;
 import com.pvo.client.data.ColorParse;
 import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
@@ -12,6 +13,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -45,8 +47,17 @@ public class EditVaultScreen extends Screen {
 	/** Delete and Done share the column, split down the middle. */
 	private static final int HALF_W = (COL_W - GAP) / 2;
 
-	/** Three captioned boxes -- name, command, colour -- then icon, bookmark and the bottom row. */
-	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) * 3 + (ROW_H + GAP) * 2 + ROW_H;
+	/**
+	 * The preset colour grid: two rows of twelve {@link #SWATCH}px squares on this pitch, which
+	 * is what fits 24 colours inside {@link #COL_W} without shrinking the squares past clickable.
+	 */
+	private static final int SWATCH_PITCH = 16;
+	private static final int SWATCHES_PER_ROW = 12;
+	private static final int PALETTE_ROWS = 2;
+	private static final int PALETTE_H = PALETTE_ROWS * SWATCH_PITCH;
+
+	/** Name, command and colour boxes, the preset grid, then icon, bookmark and the bottom row. */
+	private static final int BLOCK_H = (LABEL_H + ROW_H + GAP) * 3 + (PALETTE_H + GAP) + (ROW_H + GAP) * 2 + ROW_H;
 
 	/** The same block without the bookmark row, which the ender chest's editor does not show. */
 	private static final int ENDER_BLOCK_H = BLOCK_H - (ROW_H + GAP);
@@ -62,7 +73,7 @@ public class EditVaultScreen extends Screen {
 	/** "#RRGGBB" and not one character more, so there is nothing to type past a whole colour. */
 	private static final int MAX_COLOR_LEN = 7;
 
-	/** The live colour preview beside the hex field. */
+	/** The live colour preview beside the hex field, and the preset squares below it. */
 	private static final int SWATCH = 12;
 
 	// ARGB, always 0xFF-prefixed: a bare RGB renders fully transparent.
@@ -77,6 +88,9 @@ public class EditVaultScreen extends Screen {
 	/** Held only so {@link #setInitialFocus()} can hand focus to it. */
 	private EditBox nameBox;
 
+	/** Held so a preset swatch click can type its colour into the box; see {@link #mouseClicked}. */
+	private EditBox colorBox;
+
 	private Button bookmarkButton;
 	private Button deleteButton;
 
@@ -90,6 +104,7 @@ public class EditVaultScreen extends Screen {
 	private int commandLabelY;
 	private int colorLabelY;
 	private int colorRowY;
+	private int paletteY;
 	private int iconRowY;
 
 	/** The preview stack and the icon id it was resolved from, so it is rebuilt only on a change. */
@@ -136,6 +151,7 @@ public class EditVaultScreen extends Screen {
 		// relabelling a widget that is no longer a child of this screen helps nobody.
 		if (entry == null) {
 			nameBox = null;
+			colorBox = null;
 			bookmarkButton = null;
 			deleteButton = null;
 			return;
@@ -172,12 +188,18 @@ public class EditVaultScreen extends Screen {
 		// "Color", the American spelling, for the same reason every other label here reads the way
 		// it does: it is what the game around it says, and a screen that spells it the other way
 		// looks like it belongs to a different mod.
-		EditBox colorBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Color"));
+		colorBox = new EditBox(font, left, y, COL_W, ROW_H, Component.literal("Color"));
 		colorBox.setMaxLength(MAX_COLOR_LEN);
 		colorBox.setValue(ColorParse.format(entry.colorArgb));
 		colorBox.setResponder(this::onColorTyped);
 		addRenderableWidget(colorBox);
 		y += ROW_H + GAP;
+
+		// The preset grid is not a widget: 24 buttons would be 24 tab stops between the colour
+		// field and the icon button. It is drawn in extractRenderState and hit-tested in
+		// mouseClicked, from this one y both share.
+		paletteY = y;
+		y += PALETTE_H + GAP;
 
 		iconRowY = y;
 		// No field for this one: coming back from the picker re-runs init() -- Gui.setScreen calls
@@ -373,9 +395,67 @@ public class EditVaultScreen extends Screen {
 		g.text(font, "Color (hex, blank = none)", left, colorLabelY, COL_LABEL);
 
 		drawSwatch(g, entry);
+		drawPalette(g, mouseX, mouseY);
 
 		// The chosen icon, drawn beside its button: the id alone is a poor preview of an item.
 		g.item(previewFor(entry), left - 20, iconRowY + 2);
+	}
+
+	/**
+	 * The 24 preset squares, two rows of twelve under the hex field. Clicking one types its hex
+	 * value into the field -- see {@link #mouseClicked} -- so the presets and the field are one
+	 * mechanism with two mouths, not two ways for the entry to be written that could disagree.
+	 */
+	private void drawPalette(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		for (int i = 0; i < ColorPalette.COLORS.length; i++) {
+			int x = left + (i % SWATCHES_PER_ROW) * SWATCH_PITCH;
+			int y = paletteY + (i / SWATCHES_PER_ROW) * SWATCH_PITCH;
+
+			g.fill(x, y, x + SWATCH, y + SWATCH, ColorPalette.COLORS[i]);
+
+			// The frame brightens under the cursor -- the only hover feedback a plain square can
+			// give without changing the one thing it exists to show.
+			boolean hovered = mouseX >= x && mouseX < x + SWATCH && mouseY >= y && mouseY < y + SWATCH;
+			g.outline(x, y, SWATCH, SWATCH, hovered ? COL_TITLE : COL_SWATCH_FRAME);
+		}
+	}
+
+	/**
+	 * The preset square under {@code (mx, my)}, or -1: hits count inside the {@link #SWATCH}px
+	 * square only, not the dead strip of pitch beside it, so a click between two colours picks
+	 * neither rather than whichever the division rounded toward.
+	 */
+	private int swatchAt(double mx, double my) {
+		double dx = mx - left;
+		double dy = my - paletteY;
+
+		if (dx < 0 || dy < 0 || dx % SWATCH_PITCH >= SWATCH || dy % SWATCH_PITCH >= SWATCH) {
+			return -1;
+		}
+
+		int col = (int) (dx / SWATCH_PITCH);
+		int row = (int) (dy / SWATCH_PITCH);
+
+		if (col >= SWATCHES_PER_ROW || row >= PALETTE_ROWS) {
+			return -1;
+		}
+
+		return row * SWATCHES_PER_ROW + col;
+	}
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		int swatch = colorBox == null ? -1 : swatchAt(event.x(), event.y());
+
+		if (event.button() == 0 && swatch >= 0) {
+			// Through the box, not straight onto the entry: setValue runs the responder, so the
+			// entry, the field's text and the stored-colour preview all update by the same path a
+			// keystroke uses -- and reopening the editor shows the value that was picked.
+			colorBox.setValue(ColorParse.format(ColorPalette.COLORS[swatch]));
+			return true;
+		}
+
+		return super.mouseClicked(event, doubleClick);
 	}
 
 	/**

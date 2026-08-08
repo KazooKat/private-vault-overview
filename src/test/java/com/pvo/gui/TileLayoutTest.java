@@ -145,28 +145,37 @@ class TileLayoutTest {
     /** Stands for whatever id the caller pins up there; the layout only cares that there is one. */
     private static final int ENDER = -100;
 
-    /** The pinned tile heads the gallery: its own section, above the bookmarked one. */
-    @Test void theEnderSectionSitsAboveEverything() {
+    /** The pinned tile shares the bookmarked row, flush right; that section owns it now. */
+    @Test void theEnderTileSharesTheBookmarkedRow() {
         var placed = TileLayout.layout(ENDER, List.of(7), List.of(1, 2), 800, 0);
         assertEquals(List.of(ENDER, 7, 1, 2, -1), placed.stream().map(TileLayout.Placed::entryId).toList());
-        assertTrue(placed.get(0).rect().y() < placed.get(1).rect().y(), "above the bookmarked tile");
+
+        var ender = placed.get(0).rect();
+        var fav = placed.get(1).rect();
+        assertEquals(fav.y(), ender.y(), "same row as the first bookmarked tile");
+        assertEquals(800 - TileLayout.GAP - TileLayout.TILE_W, ender.x(), "flush against the right edge");
+        assertEquals(TileLayout.GAP, fav.x(), "bookmarks still flow from the left");
 
         var sections = TileLayout.sections(ENDER, List.of(7), List.of(1, 2), 800, 0);
-        assertEquals(List.of(TileLayout.ENDER_LABEL, TileLayout.FAVORITES_LABEL, TileLayout.NORMALS_LABEL),
+        assertEquals(List.of(TileLayout.FAVORITES_LABEL, TileLayout.NORMALS_LABEL),
                 sections.stream().map(TileLayout.Section::label).toList());
-        assertTrue(sections.get(0).y() < placed.get(0).rect().y(), "its heading is above its tile");
+        assertTrue(sections.get(0).y() < ender.y(), "the heading is above the shared row");
     }
 
-    /** Exactly one tile in that section, whatever else the gallery is showing. */
-    @Test void theEnderSectionHoldsOnlyItsOwnTile() {
+    /** No bookmarks: the section still shows, holding only the pinned tile. */
+    @Test void theEnderTileAloneStillGetsTheBookmarkedSection() {
         var placed = TileLayout.layout(ENDER, List.of(), List.of(), 800, 0);
         assertEquals(List.of(ENDER, -1), placed.stream().map(TileLayout.Placed::entryId).toList());
         assertTrue(placed.get(0).rect().y() < placed.get(1).rect().y(),
                 "the + tile heads the row below, not the same one");
+
+        var sections = TileLayout.sections(ENDER, List.of(), List.of(), 800, 0);
+        assertEquals(List.of(TileLayout.FAVORITES_LABEL, TileLayout.NORMALS_LABEL),
+                sections.stream().map(TileLayout.Section::label).toList());
     }
 
     /** Turned off it takes no room at all: no tile, no heading, no height. */
-    @Test void noEnderIdMeansNoSectionAtAll() {
+    @Test void noEnderIdMeansNoEnderTileAtAll() {
         var ids = List.of(1, 2);
 
         assertEquals(List.of(1, 2, -1),
@@ -175,6 +184,29 @@ class TileLayoutTest {
                 TileLayout.sections(null, List.of(), ids, 800, 0).stream().map(TileLayout.Section::label).toList());
         assertTrue(TileLayout.contentHeight(ENDER, List.of(), ids, 800)
                 > TileLayout.contentHeight(null, List.of(), ids, 800), "shown, it has to be scrollable to");
+    }
+
+    /** The first row stops a full gap short of the pinned tile; the overflow wraps to a full-width row. */
+    @Test void bookmarksLeaveTheEnderTileItsRoom() {
+        // 800px fits six columns; the pinned tile takes the right edge, so five bookmarks fit beside it.
+        var placed = TileLayout.layout(ENDER, List.of(1, 2, 3, 4, 5, 6, 7), List.of(), 800, 0);
+        var ender = placed.get(0).rect();
+
+        for (int i = 1; i <= 5; i++) {
+            assertEquals(ender.y(), placed.get(i).rect().y(), "bookmark " + i + " on the pinned row");
+            assertTrue(placed.get(i).rect().x() + placed.get(i).rect().w() + TileLayout.GAP <= ender.x(),
+                    "bookmark " + i + " clear of the pinned tile");
+        }
+
+        assertTrue(placed.get(6).rect().y() > ender.y(), "the sixth bookmark wraps");
+        assertEquals(TileLayout.GAP, placed.get(6).rect().x(), "the second row starts at the left margin");
+    }
+
+    /** A window too narrow to share the row: the pinned tile keeps it, bookmarks start below. */
+    @Test void aOneColumnWindowGivesTheEnderTileTheWholeRow() {
+        var placed = TileLayout.layout(ENDER, List.of(7), List.of(), TileLayout.TILE_W + 2 * TileLayout.GAP, 0);
+        assertEquals(TileLayout.GAP, placed.get(0).rect().x(), "clamped to the margin, not off-screen");
+        assertTrue(placed.get(1).rect().y() > placed.get(0).rect().y(), "the bookmark drops to the next row");
     }
 
     /** The measured height still covers every tile once the pinned one is in the layout. */
@@ -188,23 +220,29 @@ class TileLayoutTest {
         }
     }
 
-    /** Pinned means first, not fixed: it scrolls with the rest or it would overdraw them. */
-    @Test void theEnderSectionScrollsWithTheRest() {
+    /** Pinned means placed, not fixed: it scrolls with the rest or it would overdraw them. */
+    @Test void theEnderTileScrollsWithTheRest() {
         var a = TileLayout.layout(ENDER, List.of(), List.of(1), 400, 0);
         var b = TileLayout.layout(ENDER, List.of(), List.of(1), 400, 30);
         assertEquals(a.get(0).rect().y() - 30, b.get(0).rect().y());
     }
 
-    /** Its own row, so no tile of any other section can claim a pixel of it. */
+    /** Sharing a row must not mean sharing pixels, at any bookmark count. */
     @Test void theEnderTileOverlapsNothing() {
-        var placed = TileLayout.layout(ENDER, List.of(4), List.of(1, 2, 3), 400, 0);
-        var ender = placed.get(0).rect();
+        for (int favs = 0; favs <= 8; favs++) {
+            var ids = IntStream.rangeClosed(1, favs).boxed().toList();
+            var placed = TileLayout.layout(ENDER, ids, List.of(90, 91), 800, 0);
 
-        for (int i = 1; i < placed.size(); i++) {
-            var b = placed.get(i).rect();
-            boolean apart = ender.x() + ender.w() <= b.x() || b.x() + b.w() <= ender.x()
-                    || ender.y() + ender.h() <= b.y() || b.y() + b.h() <= ender.y();
-            assertTrue(apart, "the ender tile overlaps tile " + placed.get(i).entryId());
+            for (int i = 0; i < placed.size(); i++) {
+                for (int j = i + 1; j < placed.size(); j++) {
+                    var a = placed.get(i).rect();
+                    var b = placed.get(j).rect();
+                    boolean apart = a.x() + a.w() <= b.x() || b.x() + b.w() <= a.x()
+                            || a.y() + a.h() <= b.y() || b.y() + b.h() <= a.y();
+                    assertTrue(apart, favs + " favs: tiles " + placed.get(i).entryId()
+                            + " and " + placed.get(j).entryId() + " overlap");
+                }
+            }
         }
     }
 
@@ -513,10 +551,11 @@ class TileLayoutTest {
             var sections = m.sections(ENDER, List.of(7), List.of(1), 800, 0);
             var placed = m.layout(ENDER, List.of(7), List.of(1), 800, 0);
 
-            for (int i = 0; i < 3; i++) {
-                assertTrue(sections.get(i).y() < placed.get(i).rect().y(),
-                        "section " + i + " overdrawn at " + cell);
-            }
+            // Two sections now: the bookmarked one heads the shared ender+bookmark row (tiles 0
+            // and 1), and the vault one heads the first normal tile (tile 2).
+            assertEquals(2, sections.size(), "sections at " + cell);
+            assertTrue(sections.get(0).y() < placed.get(0).rect().y(), "bookmarked heading overdrawn at " + cell);
+            assertTrue(sections.get(1).y() < placed.get(2).rect().y(), "vault heading overdrawn at " + cell);
         }
     }
 }

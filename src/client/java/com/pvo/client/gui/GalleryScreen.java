@@ -558,6 +558,14 @@ public class GalleryScreen extends Screen {
 			// answers a question nobody asked while a tile is in hand.
 			g.setTooltipForNextFrame(font, countedTooltip(hoveredStack), hoveredStack.getTooltipImage(),
 					mouseX, mouseY, hoveredStack.get(DataComponents.TOOLTIP_STYLE));
+
+			// The same stack again, through the overload that takes it whole. The tooltip this
+			// call builds is discarded -- setTooltipForNextFrameInternal keeps the frame's first
+			// tooltip, and the counted one above got there first -- but mods hook this overload to
+			// see the stack itself: malilib injects at its tail and hands the stack to Tweakeroo,
+			// which is what makes its shulker box preview appear over these cells. Without such a
+			// mod this builds a tooltip nobody shows, once per hovered frame, which is cheap.
+			g.setTooltipForNextFrame(font, hoveredStack, mouseX, mouseY);
 		}
 	}
 
