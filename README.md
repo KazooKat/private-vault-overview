@@ -29,7 +29,10 @@ Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebinda
 - **The star** beside it bookmarks a vault without opening the editor at all.
 - **Bookmarked** vaults are pulled into a **★ Bookmarked** section at the top.
 - A vault nobody has opened yet is drawn in red, its cells empty, with a **NO DATA** watermark across them.
-- **Hovering a cell** names the item and tells you how many of it there are.
+- **Hovering a cell** names the item and tells you how many of it there are. Mods that draw
+  extras on item tooltips see the real stack here too — with [Tweakeroo](https://modrinth.com/mod/tweakeroo)'s
+  `tweakShulkerBoxDisplay` on, hovering a shulker box in a vault pops its contents preview,
+  exactly as it does in a real container screen.
 
 ![A vault that has never been opened](docs/screenshots/gallery-nodata.png)
 
@@ -38,8 +41,12 @@ on the right.
 
 ## Colors
 
-Each vault takes a color of its own, typed into the editor as `#RRGGBB`. It tints that vault's
-border and its name, which is what makes one tile findable in a gallery of forty.
+Each vault takes a color of its own, typed into the editor as `#RRGGBB` — or clicked from the 24
+preset squares under the field: Minecraft's sixteen dye colors, in the order the game knows them,
+plus eight the dye set lacks (gold, teal, sky, lavender, mint, hot pink, maroon, navy). Clicking a
+square types its hex value into the field, so the presets and the field are one mechanism — what a
+click stores, a keystroke can adjust. The color tints that vault's border and its name, which is
+what makes one tile findable in a gallery of forty.
 
 ![A vault with a color set](docs/screenshots/gallery-color.png)
 
@@ -111,15 +118,18 @@ flattening it back to numeric.
 
 ## The ender chest
 
-Every server has an ender chest whether or not it sells vaults, so it gets a pinned tile of its own,
-in its own section above everything else — including your bookmarks.
+Every server has an ender chest whether or not it sells vaults, so it gets a pinned tile of its
+own — in the **★ Bookmarked** row, holding the rightmost slot. Bookmarks flow in from the left as
+they always have; the ender chest sits flush against the right edge, and with few bookmarks the
+gap in between is just the row being honest about which tiles are yours. On a window too narrow to
+share, it keeps the row and the bookmarks start below it.
 
-![The pinned ender chest section](docs/screenshots/gallery-ender.png)
+![The ender chest tile, right-aligned in the bookmarked row](docs/screenshots/gallery-ender.png)
 
 It works like any other tile: click it to open the ender chest, and what you saw is drawn in it
 afterwards. Its name, command and icon are editable. It has no star and no Delete — and no Bookmark
-button in its editor either: it is pinned above every section already, and it is not one of your
-vaults to remove.
+button in its editor either: it is pinned into that row already, and it is not one of your
+vaults to remove. It cannot be dragged, and dragging bookmarks around it never displaces it.
 
 It answers to **`/ec` and `/enderchest`** as fixed aliases however you type them, *and* to whatever
 command you point it at. So a server that calls it something else is one edit away, the aliases keep
@@ -153,7 +163,7 @@ not make another server's `/pv` wrong.
 | **Stack numbers** | Off | Draw stack sizes in the mini cells. |
 | **Custom sort** | Off | The same switch as the title bar's **Sort:** button. |
 | **Auto-add typed vaults** | On | Make a tile for a vault command you typed that has none. |
-| **Ender chest tile** | On | Show the pinned ender chest section, and claim `/ec` for it. |
+| **Ender chest tile** | On | Show the pinned ender chest tile, and claim `/ec` for it. |
 | **Tile size** | Small | How big the tiles are drawn: **Small**, **Medium** or **Large**. |
 
 Every change is written as you make it and saved on the way out, so <kbd>Esc</kbd> saves exactly as
@@ -273,7 +283,7 @@ The mod jar is written to `build/libs/private-vault-overview-1.1.0.jar`. Java 25
 ## Testing
 
 ```
-gradlew test                # 181 unit tests, no game required
+gradlew test                # 187 unit tests, no game required
 gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
