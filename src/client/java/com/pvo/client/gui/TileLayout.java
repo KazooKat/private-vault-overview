@@ -56,7 +56,6 @@ public final class TileLayout {
 	/** The entry id carried by the "add a vault" tile, which stands for no entry at all. */
 	public static final int PLUS_ID = -1;
 
-	public static final String ENDER_LABEL = "Ender Chest";
 	public static final String FAVORITES_LABEL = "★ Bookmarked";
 	public static final String NORMALS_LABEL = "Vaults";
 
@@ -126,7 +125,7 @@ public final class TileLayout {
 		 * then the rest, then the "+" tile last.
 		 *
 		 * @param enderId     the pinned ender chest tile's id, or {@code null} when it is switched
-		 *                    off. A single id rather than a list, because that section is one tile
+		 *                    off. A single id rather than a list, because there is one pinned tile
 		 *                    by definition and a list could be handed two
 		 * @param favoriteIds bookmarked entry ids, in the order they should appear
 		 * @param normalIds   the remaining entry ids, in the order they should appear
@@ -169,26 +168,50 @@ public final class TileLayout {
 			int cols = columns(viewW);
 			int y = 0;
 
-			// First, and above the bookmarked section: the tile is pinned, and a pinned tile that
-			// sat under whatever the player happened to bookmark would not be. Placed through the
-			// same row walk as every other section, so it wraps, scrolls and hit-tests identically
-			// -- it is one tile, so the wrap never fires, but nothing here has to know that.
-			if (enderId != null) {
-				if (sectionsOut != null) {
-					sectionsOut.add(new Section(ENDER_LABEL, GAP, y - scrollY));
-				}
+			// The pinned ender chest tile lives in the bookmarked section, flush against the right
+			// edge of its first row -- in line with the bookmarks but not one of them: it is not in
+			// favoriteIds, so nothing that walks that list (dragging, reordering) ever sees it. The
+			// section shows whenever either has something to put in it, and keeps the bookmarked
+			// label: one tile pinned to the far end does not rename the row.
+			boolean showFavorites = enderId != null || (favoriteIds != null && !favoriteIds.isEmpty());
 
-				y += SECTION_LABEL_H;
-				y = placeRow(null, enderId, cols, y, scrollY, tilesOut);
-			}
-
-			if (favoriteIds != null && !favoriteIds.isEmpty()) {
+			if (showFavorites) {
 				if (sectionsOut != null) {
 					sectionsOut.add(new Section(FAVORITES_LABEL, GAP, y - scrollY));
 				}
 
 				y += SECTION_LABEL_H;
-				y = placeRow(favoriteIds, null, cols, y, scrollY, tilesOut);
+
+				if (enderId == null) {
+					y = placeRow(favoriteIds, null, cols, y, scrollY, tilesOut);
+				} else {
+					int tileW = tileW();
+					int tileH = tileH();
+
+					// Clamped to the margin rather than allowed off the left edge: a window
+					// narrower than one tile still has to put the tile somewhere clickable, the
+					// same reason columns() never answers zero.
+					int enderX = Math.max(GAP, viewW - GAP - tileW);
+
+					if (tilesOut != null) {
+						tilesOut.add(new Placed(enderId, new Rect(enderX, y - scrollY, tileW, tileH)));
+					}
+
+					// How many bookmarks share the row: each needs its own pitch plus a full GAP
+					// clear of the pinned tile. Zero when the window is too narrow for even one,
+					// which includes every case where enderX was clamped above.
+					int cap = enderX >= tileW + 2 * GAP ? (enderX - tileW - 2 * GAP) / (tileW + GAP) + 1 : 0;
+
+					List<Integer> favs = favoriteIds == null ? List.of() : favoriteIds;
+					List<Integer> first = favs.subList(0, Math.min(cap, favs.size()));
+					List<Integer> rest = favs.subList(first.size(), favs.size());
+
+					// first.size() <= cap <= cols, so this row never wraps; the pinned tile
+					// guarantees the row exists even when it is empty.
+					placeRow(first, null, cols, y, scrollY, tilesOut);
+					y += tileH + GAP;
+					y = placeRow(rest, null, cols, y, scrollY, tilesOut);
+				}
 			}
 
 			// The normal section always has content, because the "+" tile lives at the end of it.
