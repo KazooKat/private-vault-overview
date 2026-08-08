@@ -278,7 +278,7 @@ profile written by an older build loads with no conversion step.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.1.0.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.2.0.jar`. Java 25 is required.
 
 ## Testing
 
