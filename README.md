@@ -32,7 +32,8 @@ Press <kbd>`</kbd> (grave/tilde) in game to open the gallery. The key is rebinda
 - **Hovering a cell** names the item and tells you how many of it there are. Mods that draw
   extras on item tooltips see the real stack here too — with [Tweakeroo](https://modrinth.com/mod/tweakeroo)'s
   `tweakShulkerBoxDisplay` on, hovering a shulker box in a vault pops its contents preview,
-  exactly as it does in a real container screen.
+  exactly as it does in a real container screen. Searching marks the matches inside that
+  preview; see [Inside shulker boxes](#inside-shulker-boxes).
 
 ![A vault that has never been opened](docs/screenshots/gallery-nodata.png)
 
@@ -83,6 +84,35 @@ removed — the gallery you know stays where it is and the answer is highlighted
 
 Vaults nobody has opened are left alone: there is nothing in them to match, and dimming a tile that
 already says NO DATA would only say it twice.
+
+### Inside shulker boxes
+
+The search looks inside the boxes too. A shulker box in a vault is searched along with everything
+else, and when the thing you asked for is **inside** one, the box is outlined in **aqua** rather
+than the gold — gold means "here it is", aqua means "it is in this box". A box that answers in its
+own right, like a search for "shulker", is a gold hit as it always was.
+
+Nothing is asked of the server for this: a packed shulker box carries its contents with it, and the
+mod already stored them the last time you looked in the vault. Any item that keeps its contents that
+way is searched the same, so a modded backpack usually works without the mod knowing it exists.
+
+Hovering an aqua box lists what matched, under a **Matches inside:** heading, with counts — five of
+them and then a total, so a box of nothing but matches cannot put a tooltip taller than the screen
+over the gallery.
+
+And with [Tweakeroo](https://modrinth.com/mod/tweakeroo)'s `tweakShulkerBoxDisplay` on, the preview
+that pops over a hovered box **marks the matches inside it with an enchantment glint** — so the item
+you searched for is picked out where you can see it, in place, in the box's own grid.
+
+That mark travels on the item rather than being drawn over the preview, which is why it works at all:
+the preview belongs to Tweakeroo, and this mod does not know or care where on your screen it puts it.
+The trade is that while a search is running the glint in a preview means "this matched" and nothing
+else — items that are genuinely enchanted but did not match are shown without theirs. Only previews
+of boxes with a match in them are touched; hover anything else and it looks exactly as it always has.
+
+Nested boxes are followed as far as three deep, so a box inside a box is not a hole in the search
+either. There is no setting to turn any of this off, and searching costs nothing while the box is
+empty.
 
 Two keys behave specially **while the box has focus**, both deliberately:
 
@@ -278,12 +308,12 @@ profile written by an older build loads with no conversion step.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.2.0.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.3.0.jar`. Java 25 is required.
 
 ## Testing
 
 ```
-gradlew test                # 187 unit tests, no game required
+gradlew test                # 193 unit tests, no game required
 gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
@@ -292,7 +322,10 @@ gallery, the editor, the icon picker, a full container capture, the delete flow 
 quit-and-rejoin that proves the profile is read back off disk. It also drives every v1.1 feature at
 runtime: a vault auto-added from a typed command, the settings screen, auto-naming, per-vault
 colors, stack counts, the search box, a scrolled press-move-release drag that reorders tiles, the
-pinned ender chest, and the tile size setting with a click landing at the size it chose. Screenshots
+pinned ender chest, and the tile size setting with a click landing at the size it chose. The
+captured container includes a packed shulker box, so the search phase types a query that only its
+contents answer and checks both the aqua verdict and the marked stack the preview hook is handed.
+Screenshots
 go to `build/run/clientGameTest/screenshots`; the set in
 [`docs/screenshots/`](docs/screenshots) is a copy of one such run, kept so the rendering can be
 reviewed without running the game.
@@ -327,6 +360,14 @@ the published jar. Nothing about them ships.
 - **The hold-<kbd>Left Shift</kbd> count override is not covered by the automated test.** It reads
   the key straight from GLFW, which the test harness's synthetic key events cannot reach, so that
   one gesture is confirmed by hand rather than by the suite.
+- **The glint that marks a search hit in a Tweakeroo preview is not rendered by anything the test
+  runs.** The suite asserts the stack handed to the preview hook — the matching item marked, the one
+  beside it not, both still in their own slots — which is this mod's entire half of it. What
+  Tweakeroo then draws with that stack is Tweakeroo's, and is confirmed by hand.
+- **A search hit inside a box is only ever as fresh as the last look.** The contents of a packed
+  shulker box are the ones captured with the vault; move things in or out of the box somewhere else
+  and the search answers from the old picture until that vault is opened again. This is true of the
+  cells themselves as well, and is what the mod is.
 - **Stored contents are not portable across Minecraft versions.** Captured stacks are written in the
   item format of the version that captured them, so a profile carried to a game version that no
   longer understands them decodes those slots as "Unknown item" barriers. It is cosmetic and it
