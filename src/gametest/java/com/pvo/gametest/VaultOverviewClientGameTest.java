@@ -644,11 +644,12 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 				return false;
 			}
 
-			List<ItemStack> inside = peek.get(DataComponents.CONTAINER).stream().toList();
+			List<ItemStack> inside = peek.get(DataComponents.CONTAINER).allItemsCopyStream().toList();
 
-			// Slot for slot against the box that went in: the gold ingot is marked, the redstone
-			// beside it is not, and both are still where the player put them.
-			return inside.size() == packed.get(DataComponents.CONTAINER).stream().toList().size()
+			// Slot for slot against the box that went in -- allItemsCopyStream and not the non-empty
+			// one, or the indices below would count past the gaps: the gold ingot is marked, the
+			// redstone beside it is not, and both are still where the player put them.
+			return inside.size() == packed.get(DataComponents.CONTAINER).allItemsCopyStream().toList().size()
 					&& inside.get(0).is(Items.GOLD_INGOT)
 					&& Boolean.TRUE.equals(inside.get(0).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE))
 					&& inside.get(5).is(Items.REDSTONE)

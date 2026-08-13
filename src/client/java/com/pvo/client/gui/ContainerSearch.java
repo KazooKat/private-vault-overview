@@ -63,9 +63,11 @@ public final class ContainerSearch {
 		}
 
 		// Tested before descending, so the common case -- a box of plain items -- never builds a
-		// second level of stream at all.
-		return contents.stream().anyMatch(inner -> !inner.isEmpty()
-				&& (matcher.test(inner) || anyMatch(inner, matcher, depth - 1)));
+		// second level of stream at all. Empty slots are skipped by the stream itself rather than
+		// by a guard in here: an empty box is mostly empty slots, and each one skipped is a stack
+		// copy not made.
+		return contents.nonEmptyItemCopyStream()
+				.anyMatch(inner -> matcher.test(inner) || anyMatch(inner, matcher, depth - 1));
 	}
 
 	/**
@@ -75,8 +77,9 @@ public final class ContainerSearch {
 	 * outline the box, so the hover tooltip names what is in it. Asked of one hovered cell rather
 	 * than of a gallery, which is what pays for the list.
 	 *
-	 * <p>The stacks are the stored ones, not copies. Callers read their names and counts and must
-	 * not write to them.
+	 * <p>The stacks are fresh copies -- {@code ItemContainerContents} hands out no other kind, since
+	 * what it stores are templates rather than stacks. Writing to them is harmless but pointless:
+	 * nothing reads them again.
 	 */
 	public static List<ItemStack> matchesInside(ItemStack stack, Predicate<ItemStack> matcher) {
 		List<ItemStack> found = new ArrayList<>();
@@ -95,11 +98,7 @@ public final class ContainerSearch {
 			return;
 		}
 
-		contents.stream().forEach(inner -> {
-			if (inner.isEmpty()) {
-				return;
-			}
-
+		contents.nonEmptyItemCopyStream().forEach(inner -> {
 			if (matcher.test(inner)) {
 				found.add(inner);
 			}
@@ -139,9 +138,10 @@ public final class ContainerSearch {
 			return stack;
 		}
 
-		// Every slot, empties included and in slot order, so the rebuilt component puts each item
-		// back where the player saw it rather than sliding them all to the front of the box.
-		List<ItemStack> slots = contents.stream().toList();
+		// Every slot, empties included and in slot order -- which is what allItemsCopyStream is and
+		// nonEmptyItemCopyStream is not -- so the rebuilt component puts each item back where the
+		// player saw it rather than sliding them all to the front of the box.
+		List<ItemStack> slots = contents.allItemsCopyStream().toList();
 		List<ItemStack> marked = new ArrayList<>(slots.size());
 		boolean anyMatched = false;
 
@@ -155,9 +155,10 @@ public final class ContainerSearch {
 			// nested container is the only handle the player has on a match below it.
 			boolean matched = matcher.test(inner) || anyMatch(inner, matcher, MAX_DEPTH - 1);
 
-			ItemStack copy = inner.copy();
-			copy.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, matched);
-			marked.add(copy);
+			// Written straight onto inner: the slot stream already handed us a copy, and the stored
+			// template it was copied from is untouched by anything done to it here.
+			inner.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, matched);
+			marked.add(inner);
 			anyMatched |= matched;
 		}
 
