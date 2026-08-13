@@ -1,6 +1,7 @@
 package com.pvo.client.gui;
 
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /**
  * Decides whether one item answers the gallery's search box. Pure text: no Minecraft types, so the
@@ -13,6 +14,48 @@ import java.util.Locale;
  */
 public final class SearchMatcher {
 	private SearchMatcher() {
+	}
+
+	/** What a search says about one cell, and therefore how the gallery draws it. */
+	public enum Hit {
+		/** The item in the cell answered the query. Outlined. */
+		DIRECT,
+
+		/** The item did not, but something packed inside it did. Outlined in the other colour. */
+		INSIDE,
+
+		/** Neither. Dimmed. */
+		MISS,
+
+		/** No search is running, so the cell is drawn plain -- neither outlined nor dimmed. */
+		NONE
+	}
+
+	/**
+	 * How one cell should be drawn for {@code query}.
+	 *
+	 * <p>The precedence is the whole point of gathering it here: an item that answers in its own
+	 * right is a {@link Hit#DIRECT} hit even when it is also a box with a match inside, because
+	 * "the thing you asked for is here" is a better answer than "it is in this box". A shulker box
+	 * of diamonds found by the word "diamond" is {@link Hit#INSIDE}; the same box found by the word
+	 * "shulker" is {@link Hit#DIRECT}.
+	 *
+	 * <p>Both tests are supplied lazily and asked in that order, so the walk into a container --
+	 * far and away the expensive one -- never runs for a cell the cheap test already answered.
+	 *
+	 * @param self   whether the item itself matches
+	 * @param inside whether anything packed inside it does; only asked when {@code self} says no
+	 */
+	public static Hit hit(String query, BooleanSupplier self, BooleanSupplier inside) {
+		if (!isActive(query)) {
+			return Hit.NONE;
+		}
+
+		if (self.getAsBoolean()) {
+			return Hit.DIRECT;
+		}
+
+		return inside.getAsBoolean() ? Hit.INSIDE : Hit.MISS;
 	}
 
 	/**
