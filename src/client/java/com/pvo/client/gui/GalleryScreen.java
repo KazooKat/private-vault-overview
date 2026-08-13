@@ -67,6 +67,13 @@ public class GalleryScreen extends Screen {
 	private static final int MAX_QUERY_LEN = 64;
 
 	/**
+	 * How many of a box's matching contents the hover tooltip names before it starts counting them
+	 * instead. A shulker box of 27 matching stacks would otherwise put a tooltip taller than the
+	 * screen over the gallery it is describing; five names and a total says the same thing.
+	 */
+	private static final int MAX_MATCH_LINES = 5;
+
+	/**
 	 * How far the cursor may wander between press and release and still count as a click rather
 	 * than a drag. A few pixels, because a mouse moves a little under a deliberate click and
 	 * running the wrong vault's command is a worse outcome than a drag that does nothing.
@@ -147,6 +154,14 @@ public class GalleryScreen extends Screen {
 
 	/** A cell the search found. The same gold, in its third role: "this one, here". */
 	private static final int COL_SEARCH_HIT = 0xFFFFD700;
+
+	/**
+	 * A cell whose <em>contents</em> the search found: a shulker box with the item in it. Aqua and
+	 * not the gold, because the two say different things -- gold is "here it is", aqua is "it is in
+	 * this box" -- and a player scanning a gallery for the gold should not have to hover a tile to
+	 * find out which of the two they are looking at.
+	 */
+	private static final int COL_SEARCH_HIT_INSIDE = 0xFF55FFFF;
 
 	/**
 	 * Laid over a cell the search did not find. Translucent black rather than a colour, so it reads
@@ -565,7 +580,12 @@ public class GalleryScreen extends Screen {
 			// see the stack itself: malilib injects at its tail and hands the stack to Tweakeroo,
 			// which is what makes its shulker box preview appear over these cells. Without such a
 			// mod this builds a tooltip nobody shows, once per hovered frame, which is cheap.
-			g.setTooltipForNextFrame(font, hoveredStack, mouseX, mouseY);
+			//
+			// The same stack, except while a search is running and the box has a match in it: then
+			// the hook is handed a copy whose matching contents are marked, so the preview picks the
+			// search result out for the player. See ContainerSearch.markedForPeek for why the mark
+			// travels on the item rather than being drawn over the preview.
+			g.setTooltipForNextFrame(font, peekStack(hoveredStack), mouseX, mouseY);
 		}
 	}
 
@@ -639,7 +659,46 @@ public class GalleryScreen extends Screen {
 
 		// A non-empty stack always holds at least one item, so this line is never "Count: 0".
 		lines.add(Component.literal("Count: " + stack.getCount()).withStyle(ChatFormatting.GRAY));
+
+		if (SearchMatcher.isActive(query)) {
+			appendMatchesInside(lines, stack);
+		}
+
 		return lines;
+	}
+
+	/**
+	 * Names what the search found inside a hovered box, under a heading in the colour the cell was
+	 * outlined in.
+	 *
+	 * <p>This is the answer for a player with no preview mod installed: without it an aqua cell says
+	 * "something you asked for is in this shulker box" and then declines to say what, which is barely
+	 * better than not having looked. With Tweakeroo the preview says it more directly and this
+	 * repeats it in words, which is no loss -- the tooltip and the peek sit side by side.
+	 *
+	 * <p>Only reached for the one cell under the cursor, and only while a query is live.
+	 */
+	private void appendMatchesInside(List<Component> lines, ItemStack stack) {
+		List<ItemStack> inside = ContainerSearch.matchesInside(stack, this::matchesQuery);
+
+		if (inside.isEmpty()) {
+			return;
+		}
+
+		lines.add(Component.literal("Matches inside:").withStyle(ChatFormatting.AQUA));
+
+		for (int i = 0; i < Math.min(inside.size(), MAX_MATCH_LINES); i++) {
+			ItemStack match = inside.get(i);
+			lines.add(Component.literal(" " + match.getCount() + "x " + match.getHoverName().getString())
+					.withStyle(ChatFormatting.GRAY));
+		}
+
+		// Exact rather than "...and more": the list was gathered whole, so the number is free and a
+		// player deciding whether a box is worth opening is being told how much is in it.
+		if (inside.size() > MAX_MATCH_LINES) {
+			lines.add(Component.literal(" ...and " + (inside.size() - MAX_MATCH_LINES) + " more")
+					.withStyle(ChatFormatting.DARK_GRAY));
+		}
 	}
 
 	/**
@@ -807,10 +866,20 @@ public class GalleryScreen extends Screen {
 			//
 			// Empty cells are left alone on purpose: they hold nothing to match, and COL_SLOT is
 			// already near-black, so dimming one would be a change nobody could see.
+			//
+			// The walk into a shulker box is behind the lazy supplier and behind the outer gate
+			// both: it costs one component lookup for an item that is not a container, and nothing
+			// whatsoever while the search box is empty.
 			if (searching) {
-				if (matchesQuery(stack)) {
+				SearchMatcher.Hit hit = SearchMatcher.hit(query,
+						() -> matchesQuery(stack),
+						() -> ContainerSearch.anyMatch(stack, this::matchesQuery));
+
+				if (hit == SearchMatcher.Hit.DIRECT) {
 					g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT);
-				} else {
+				} else if (hit == SearchMatcher.Hit.INSIDE) {
+					g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT_INSIDE);
+				} else if (hit == SearchMatcher.Hit.MISS) {
 					g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SEARCH_MISS);
 				}
 			}
@@ -922,6 +991,22 @@ public class GalleryScreen extends Screen {
 			Item item = BuiltInRegistries.ITEM.getValue(parsed);
 			return new ItemStack(item);
 		});
+	}
+
+	/**
+	 * The stack handed to the tooltip hook that preview mods listen on.
+	 *
+	 * <p>The stored stack itself unless a search is running and this box holds a match, in which
+	 * case a marked copy -- see {@link ContainerSearch#markedForPeek}. Everything the gallery draws
+	 * itself goes on using the real stack, so the mini grid, the text tooltip and the profile on
+	 * disk are untouched by this.
+	 */
+	private ItemStack peekStack(ItemStack stack) {
+		if (!SearchMatcher.isActive(query)) {
+			return stack;
+		}
+
+		return ContainerSearch.markedForPeek(stack, this::matchesQuery);
 	}
 
 	/**

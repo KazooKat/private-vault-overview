@@ -11,9 +11,11 @@ import com.pvo.client.data.CommandMatcher;
 import com.pvo.client.data.ProfileManager;
 import com.pvo.client.data.VaultEntry;
 import com.pvo.client.data.VaultProfile;
+import com.pvo.client.gui.ContainerSearch;
 import com.pvo.client.gui.EditVaultScreen;
 import com.pvo.client.gui.GalleryScreen;
 import com.pvo.client.gui.IconPickerScreen;
+import com.pvo.client.gui.SearchMatcher;
 import com.pvo.client.gui.SettingsScreen;
 import com.pvo.client.gui.TileLayout;
 
@@ -29,8 +31,11 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -114,6 +119,12 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	 * pixel outside the tile. See {@link #tileSize}.
 	 */
 	private static final int LARGE_CLICK_INSET = 6;
+
+	/**
+	 * The query the shulker box phase runs. Answered by the golden apple in the container's own
+	 * slots <em>and</em> by the gold ingot inside the box, so one query exercises both verdicts.
+	 */
+	private static final String SHULKER_QUERY = "gold";
 
 	/**
 	 * The normal section's order as {@link #customSortDrag} left it, so the rejoin phase can check
@@ -256,6 +267,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		assertSlot(contents, 0, "minecraft:diamond", 5);
 		assertSlot(contents, 1, "minecraft:iron_ingot", 12);
 		assertSlot(contents, 4, "minecraft:golden_apple", 3);
+		assertSlot(contents, 8, "minecraft:shulker_box", 1);
 		assertSlot(contents, 13, "minecraft:netherite_ingot", 2);
 		assertSlot(contents, 22, "minecraft:ender_pearl", 16);
 		assertSlot(contents, 26, "minecraft:emerald", 7);
@@ -265,6 +277,13 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		for (int empty : new int[] { 2, 3, 12, 14, 25 }) {
 			assertSlotEmpty(contents, empty);
 		}
+
+		// The shulker box's own contents, on disk. What the search looks inside is this component,
+		// so a capture that stored the box but dropped what was in it would leave every later
+		// nested-search assertion testing an empty box and passing for the wrong reason.
+		JsonObject box = contents.get(8).getAsJsonObject();
+		assertTrue(box.toString().contains("minecraft:gold_ingot"),
+				"the captured shulker box should carry its contents, was " + box);
 
 		openGallery(context);
 		screenshot(context, "gallery-captured");
@@ -571,9 +590,106 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		});
 		assertTrue(cleared, "the first Escape should clear the search and leave the gallery open");
 
+		searchInsideAShulkerBox(context);
+
 		// And with nothing focused the same key closes it, exactly as it always has.
 		context.getInput().pressKey(PvoClient.KEY_OPEN);
 		context.waitFor(client -> client.gui.screen() == null);
+	}
+
+	/**
+	 * The search looking inside a packed shulker box: a query for something only the box holds.
+	 *
+	 * <p>Run with the gallery open and the box empty, and leaves it that way. Types a real query
+	 * into the real widget so the screenshot shows what a player would see -- a gold outline on the
+	 * cells holding the item, aqua on the shulker box holding it, everything else turned down -- and
+	 * then asserts the two decisions behind that picture against the shipped code, since no
+	 * screenshot can be asserted on.
+	 *
+	 * <p>{@code gold} is chosen because the container holds a golden apple as well: the same query
+	 * has to come back DIRECT for one cell and INSIDE for another, which is exactly the precedence
+	 * {@code SearchMatcher.hit} exists to fix.
+	 */
+	private void searchInsideAShulkerBox(ClientGameTestContext context) {
+		TileLayout.Rect box = searchBoxRect(context);
+		clickAt(context, box.x() + box.w() / 2, box.y() + box.h() / 2);
+
+		context.getInput().typeChars(SHULKER_QUERY);
+		context.waitTicks(2);
+		screenshot(context, "gallery-search-shulker");
+
+		boolean found = context.computeOnClient(client -> {
+			ItemStack packed = capturedShulkerBox();
+
+			if (packed.isEmpty()) {
+				return false;
+			}
+
+			// The box itself does not answer "gold" -- so an INSIDE hit here can only have come
+			// from the walk into its contents, which is the whole feature.
+			return SearchMatcher.hit(SHULKER_QUERY,
+					() -> matchesTestQuery(packed),
+					() -> ContainerSearch.anyMatch(packed, this::matchesTestQuery)) == SearchMatcher.Hit.INSIDE;
+		});
+		assertTrue(found, "a query for an item only inside the shulker box should hit the box");
+
+		// The peek: what a preview mod is handed is the same box with the match marked, and only
+		// the match. Assertable headlessly because the mark rides on the item rather than being
+		// drawn over another mod's preview -- which is why it was built that way.
+		boolean marked = context.computeOnClient(client -> {
+			ItemStack packed = capturedShulkerBox();
+			ItemStack peek = ContainerSearch.markedForPeek(packed, this::matchesTestQuery);
+
+			if (peek == packed) {
+				return false;
+			}
+
+			List<ItemStack> inside = peek.get(DataComponents.CONTAINER).stream().toList();
+
+			// Slot for slot against the box that went in: the gold ingot is marked, the redstone
+			// beside it is not, and both are still where the player put them.
+			return inside.size() == packed.get(DataComponents.CONTAINER).stream().toList().size()
+					&& inside.get(0).is(Items.GOLD_INGOT)
+					&& Boolean.TRUE.equals(inside.get(0).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE))
+					&& inside.get(5).is(Items.REDSTONE)
+					&& Boolean.FALSE.equals(inside.get(5).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE));
+		});
+		assertTrue(marked, "the peek stack should carry a glint on the matching item and on nothing else");
+
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.waitTicks(2);
+	}
+
+	/**
+	 * The captured shulker box out of whichever vault holds one, or empty if none does.
+	 *
+	 * <p>Found by looking rather than by vault id: several phases capture the test container, and a
+	 * test that hard-coded which vault to read would break on a reordering that broke nothing.
+	 *
+	 * <p>Client thread only -- {@code decodedContents} needs the registries.
+	 */
+	private ItemStack capturedShulkerBox() {
+		for (VaultEntry entry : ProfileManager.current().entries) {
+			for (ItemStack stack : ProfileManager.decodedContents(entry)) {
+				if (stack.is(Items.SHULKER_BOX)) {
+					return stack;
+				}
+			}
+		}
+
+		return ItemStack.EMPTY;
+	}
+
+	/**
+	 * {@code GalleryScreen.matchesQuery} for {@link #SHULKER_QUERY}, which is private to that
+	 * screen. Mirrored the way the geometry constants above are: it is two lines, and a test that
+	 * reached into the screen to borrow the real one would be testing a wider API than the mod has.
+	 */
+	private boolean matchesTestQuery(ItemStack stack) {
+		Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+		return SearchMatcher.matches(SHULKER_QUERY,
+				id == null ? "" : id.getPath(),
+				stack.getHoverName().getString());
 	}
 
 	/**

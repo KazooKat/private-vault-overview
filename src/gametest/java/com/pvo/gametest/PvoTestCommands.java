@@ -6,6 +6,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 
 import net.minecraft.commands.Commands;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
@@ -14,6 +15,11 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * The server half of the capture test. Stands in for the vault plugin this mod is really written
@@ -31,6 +37,9 @@ public class PvoTestCommands implements ModInitializer {
 
 	/** One row, so an ender capture is told apart from a vault's by its slot count alone. */
 	private static final int ENDER_SLOTS = 9;
+
+	/** A shulker box's own capacity, which is what its container component is sized to. */
+	private static final int SHULKER_SLOTS = 27;
 
 	@Override
 	public void onInitialize() {
@@ -74,6 +83,7 @@ public class PvoTestCommands implements ModInitializer {
 		container.setItem(0, new ItemStack(Items.DIAMOND, 5));
 		container.setItem(1, new ItemStack(Items.IRON_INGOT, 12));
 		container.setItem(4, new ItemStack(Items.GOLDEN_APPLE, 3));
+		container.setItem(8, packedShulkerBox());
 		container.setItem(13, new ItemStack(Items.NETHERITE_INGOT, 2));
 		container.setItem(22, new ItemStack(Items.ENDER_PEARL, 16));
 		container.setItem(26, new ItemStack(Items.EMERALD, 7));
@@ -81,6 +91,29 @@ public class PvoTestCommands implements ModInitializer {
 		player.openMenu(new SimpleMenuProvider(
 				(containerId, inventory, opener) -> ChestMenu.threeRows(containerId, inventory, container),
 				Component.literal("Test Vault")));
+	}
+
+	/**
+	 * A shulker box with things in it, so a vault holds the case the search has to look inside.
+	 *
+	 * <p>Its contents are deliberately items no other slot in the container holds: a query that
+	 * finds the gold ingot can only have found it by walking into this box, and a query that finds
+	 * the redstone the same. The empty slots between them are as much of the point -- the stored
+	 * component has to come back with its slots where they were, not with the two items slid to the
+	 * front, or the preview a player is shown is not the box they own.
+	 *
+	 * <p>Sent as an ordinary container component, which is how the game itself packs a shulker box:
+	 * nothing about the capture path is special-cased for this, and the client decodes it with the
+	 * same stack codec it decodes the diamonds beside it with.
+	 */
+	private static ItemStack packedShulkerBox() {
+		List<ItemStack> packed = new ArrayList<>(Collections.nCopies(SHULKER_SLOTS, ItemStack.EMPTY));
+		packed.set(0, new ItemStack(Items.GOLD_INGOT, 32));
+		packed.set(5, new ItemStack(Items.REDSTONE, 8));
+
+		ItemStack box = new ItemStack(Items.SHULKER_BOX);
+		box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(packed));
+		return box;
 	}
 
 	/**

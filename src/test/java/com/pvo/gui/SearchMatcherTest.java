@@ -1,7 +1,10 @@
 package com.pvo.gui;
 
 import com.pvo.client.gui.SearchMatcher;
+import com.pvo.client.gui.SearchMatcher.Hit;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -57,5 +60,54 @@ class SearchMatcherTest {
         for (String query : new String[] { null, "", "   " }) {
             assertEquals(SearchMatcher.isActive(query), !SearchMatcher.matches(query, "xyz_nothing", "Nothing"));
         }
+    }
+
+    @Test void hitPrefersTheItemItselfOverWhatIsInIt() {
+        // A shulker box of diamonds searched for "shulker": the box answered, so it is a direct hit
+        // even though the walk inside would have answered too.
+        assertEquals(Hit.DIRECT, SearchMatcher.hit("shulker", () -> true, () -> true));
+        assertEquals(Hit.DIRECT, SearchMatcher.hit("shulker", () -> true, () -> false));
+    }
+
+    @Test void hitReportsAMatchInsideAsInside() {
+        assertEquals(Hit.INSIDE, SearchMatcher.hit("diamond", () -> false, () -> true));
+    }
+
+    @Test void hitReportsNeitherAsMiss() {
+        assertEquals(Hit.MISS, SearchMatcher.hit("diamond", () -> false, () -> false));
+    }
+
+    @Test void hitOfAnInactiveQueryIsNoneWhateverTheSuppliersWouldSay() {
+        // NONE and not MISS: with no search running a cell is drawn plain, and answering MISS here
+        // would dim an entire gallery against nothing -- the same pairing isActive already carries.
+        for (String query : new String[] { null, "", "   " }) {
+            assertEquals(Hit.NONE, SearchMatcher.hit(query, () -> true, () -> true));
+            assertEquals(Hit.NONE, SearchMatcher.hit(query, () -> false, () -> false));
+        }
+    }
+
+    @Test void hitAsksNeitherSupplierWithoutAQuery() {
+        AtomicInteger asked = new AtomicInteger();
+        SearchMatcher.hit("", () -> {
+            asked.incrementAndGet();
+            return true;
+        }, () -> {
+            asked.incrementAndGet();
+            return true;
+        });
+        assertEquals(0, asked.get(), "an empty box must not pay for a single item test");
+    }
+
+    @Test void hitDoesNotWalkIntoAContainerTheCheapTestAlreadyAnswered() {
+        // The laziness is load-bearing, not an optimisation detail: the inside test decodes and
+        // walks a container's contents, and it runs per cell per frame across a full gallery.
+        AtomicInteger insideAsked = new AtomicInteger();
+        Hit hit = SearchMatcher.hit("dia", () -> true, () -> {
+            insideAsked.incrementAndGet();
+            return true;
+        });
+
+        assertEquals(Hit.DIRECT, hit);
+        assertEquals(0, insideAsked.get(), "a direct hit must not pay for the walk into the box");
     }
 }
