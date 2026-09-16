@@ -44,4 +44,23 @@ public class VaultEntry {
 	 * id order -- the same order they had.
 	 */
 	public int sortIndex = 0;
+
+	/**
+	 * A field-for-field copy that shares {@link #contents}. See {@link VaultProfile#snapshot} for
+	 * why sharing the array is both safe and the point.
+	 */
+	public VaultEntry copy() {
+		VaultEntry e = new VaultEntry();
+		e.id = id;
+		e.displayName = displayName;
+		e.command = command;
+		e.iconItemId = iconItemId;
+		e.bookmarked = bookmarked;
+		e.rows = rows;
+		e.contents = contents;
+		e.lastSeen = lastSeen;
+		e.colorArgb = colorArgb;
+		e.sortIndex = sortIndex;
+		return e;
+	}
 }

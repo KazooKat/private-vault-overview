@@ -15,6 +15,7 @@ import com.pvo.client.gui.ContainerSearch;
 import com.pvo.client.gui.EditVaultScreen;
 import com.pvo.client.gui.GalleryScreen;
 import com.pvo.client.gui.IconPickerScreen;
+import com.pvo.client.gui.PerformanceScreen;
 import com.pvo.client.gui.SearchMatcher;
 import com.pvo.client.gui.SettingsScreen;
 import com.pvo.client.gui.TileLayout;
@@ -158,8 +159,10 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			vaultColor(context);
 			searchInGallery(context);
 			customSortDrag(context);
+			customSortLock(context);
 			enderChestTile(context);
 			tileSize(context);
+			performanceScreen(context);
 		}
 
 		// Leaving drops the profile from memory, which is what makes the next phase mean something:
@@ -171,6 +174,89 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			rejoined.getConnection().waitForChunksRender();
 			rejoinRestoresProfile(context);
 		}
+	}
+
+	/**
+	 * The performance screen: reached through Settings, three toggles flipped, saved, read back off
+	 * disk and seen on the gallery -- then flipped back, so the rejoin screenshot shows the gallery
+	 * as it ships. Also where the glint rule is checked: the enchanted pickaxe captured into vault
+	 * 1 must decode with its glint switched off and its enchantment still on.
+	 */
+	private void performanceScreen(ClientGameTestContext context) {
+		openGallery(context);
+		context.clickScreenButton("Settings");
+		context.waitForScreen(SettingsScreen.class);
+		context.clickScreenButton("Performance");
+		context.waitForScreen(PerformanceScreen.class);
+
+		context.clickScreenButton("Enchant marker: On");
+		context.clickScreenButton("Item sprites: All");
+		context.clickScreenButton("Cell grid: Lines");
+		context.waitTicks(2);
+		screenshot(context, "performance-screen");
+
+		int[] done = buttonBottom(context, "Done");
+		assertTrue(done[0] <= done[1],
+				"the Done button ends at y " + done[0] + ", past the bottom of a " + done[1] + "px window");
+
+		context.clickScreenButton("Done");
+		context.waitForScreen(SettingsScreen.class);
+		context.clickScreenButton("Done");
+		context.waitForScreen(GalleryScreen.class);
+
+		boolean[] live = context.computeOnClient(client -> new boolean[] {
+				ProfileManager.current().enchantMarker,
+				ProfileManager.current().spritesHoveredOnly,
+				ProfileManager.current().flatGrid });
+		assertTrue(!live[0], "the enchant marker toggle should have reached the profile");
+		assertTrue(live[1], "the item sprites toggle should have reached the profile");
+		assertTrue(live[2], "the cell grid toggle should have reached the profile");
+
+		JsonObject profile = diskProfile(context);
+		assertTrue(!profile.get("enchantMarker").getAsBoolean(), "enchant marker should be off on disk");
+		assertTrue(profile.get("spritesHoveredOnly").getAsBoolean(), "sprites-on-hover should be on disk");
+		assertTrue(profile.get("flatGrid").getAsBoolean(), "flat grid should be on disk");
+
+		// Hovering nothing, so every tile draws in the reduced form.
+		setCursor(context, 2, 2);
+		context.waitTicks(2);
+		screenshot(context, "gallery-reduced");
+
+		// The glint rule, on the stack the gallery actually draws.
+		Object[] pick = context.computeOnClient(client -> {
+			List<ItemStack> stacks = ProfileManager.decodedContents(ProfileManager.current().byId(1));
+			ItemStack stack = stacks.size() > 17 ? stacks.get(17) : ItemStack.EMPTY;
+			return new Object[] {
+					BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath(),
+					stack.isEnchanted(),
+					stack.hasFoil(),
+					stack.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE) };
+		});
+		assertTrue("iron_pickaxe".equals(pick[0]), "slot 17 of vault 1 should be the test pickaxe, was " + pick[0]);
+		assertTrue((Boolean) pick[1], "the decoded pickaxe should still carry its enchantment");
+		assertTrue(!(Boolean) pick[2], "the decoded pickaxe must not glint");
+		assertTrue(Boolean.FALSE.equals(pick[3]), "the glint should be off by override, not by losing the enchantment");
+
+		// Back to the defaults, through the same buttons, with the labels now reading the other way.
+		context.clickScreenButton("Settings");
+		context.waitForScreen(SettingsScreen.class);
+		context.clickScreenButton("Performance");
+		context.waitForScreen(PerformanceScreen.class);
+		context.clickScreenButton("Enchant marker: Off");
+		context.clickScreenButton("Item sprites: Hovered tile");
+		context.clickScreenButton("Cell grid: Flat");
+		context.waitTicks(2);
+		context.clickScreenButton("Done");
+		context.waitForScreen(SettingsScreen.class);
+		context.clickScreenButton("Done");
+		context.waitForScreen(GalleryScreen.class);
+
+		live = context.computeOnClient(client -> new boolean[] {
+				ProfileManager.current().enchantMarker,
+				ProfileManager.current().spritesHoveredOnly,
+				ProfileManager.current().flatGrid });
+		assertTrue(live[0] && !live[1] && !live[2], "the three toggles should be back at their defaults");
+		closeGallery(context);
 	}
 
 	// ---------------------------------------------------------------- phases
@@ -770,6 +856,63 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		assertTrue(after.equals(onDisk),
 				"the file should record the dragged order " + after + " for the normal section, records " + onDisk);
 
+		closeGallery(context);
+	}
+
+	/**
+	 * The lock: custom mode keeps the arranged order but a press opens the vault at once, exactly
+	 * as numeric mode does, instead of picking the tile up. Held rather than clicked so the two
+	 * behaviours can be told apart -- unlocked, the gallery stays open until the button comes up;
+	 * locked, it has already closed on the press.
+	 */
+	private void customSortLock(ClientGameTestContext context) {
+		openGallery(context);
+
+		List<Integer> before = normalIds(context);
+		assertTrue(before.equals(orderAfterDrag),
+				"the lock phase should start from the dragged order " + orderAfterDrag + ", found " + before);
+
+		boolean locked = context.computeOnClient(client -> ProfileManager.current().sortLocked);
+		assertTrue(!locked, "the drag phase just moved a tile, so the lock cannot already be on");
+
+		context.clickScreenButton("Lock: Off");
+		context.waitTicks(2);
+
+		locked = context.computeOnClient(client -> ProfileManager.current().sortLocked);
+		assertTrue(locked, "the lock button should have reached the profile");
+		assertTrue(diskProfile(context).get("sortLocked").getAsBoolean(), "the lock should be on disk");
+		screenshot(context, "gallery-locked");
+
+		// The press the drag phase started from. Locked, it is a click on the way down.
+		int scrollY = scrollToShow(context, before.get(2));
+		TileLayout.Rect tile = tileRectAt(context, before.get(2), scrollY);
+		int pressX = tile.x() + tile.w() / 2;
+		int pressY = tile.y() + tile.h() / 2;
+		assertOnScreen(context, pressX, pressY, "the tile pressed under the lock");
+
+		setCursor(context, pressX, pressY);
+		context.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.waitTicks(2);
+
+		boolean stillOpen = context.computeOnClient(client -> client.gui.screen() instanceof GalleryScreen);
+		assertTrue(!stillOpen, "under the lock a press should open the vault at once, not wait for the release");
+
+		context.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.waitForScreen(AbstractContainerScreen.class);
+		context.waitTicks(CAPTURE_SETTLE_TICKS);
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.waitFor(client -> client.gui.screen() == null);
+
+		List<Integer> after = normalIds(context);
+		assertTrue(before.equals(after), "a locked press should leave the order at " + before + ", left " + after);
+
+		// Off again, so the phases after this one meet the gallery the way they were written for.
+		openGallery(context);
+		context.clickScreenButton("Lock: On");
+		context.waitTicks(2);
+
+		locked = context.computeOnClient(client -> ProfileManager.current().sortLocked);
+		assertTrue(!locked, "the lock button should turn the lock off again");
 		closeGallery(context);
 	}
 
@@ -1453,7 +1596,12 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 	/** The whole profile as it currently sits on disk. */
 	private JsonObject diskProfile(ClientGameTestContext context) {
-		Path path = context.computeOnClient(client -> ProfileManager.currentPath());
+		// Saves are written from a background thread; the file is only the profile once the last
+		// one has landed. The same wait a rejoin makes, through the same call.
+		Path path = context.computeOnClient(client -> {
+			ProfileManager.flushSaves();
+			return ProfileManager.currentPath();
+		});
 
 		if (path == null) {
 			throw new AssertionError("the mod decided the profile was not saveable in this world");

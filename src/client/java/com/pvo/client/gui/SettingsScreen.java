@@ -123,9 +123,22 @@ public class SettingsScreen extends Screen {
 		addRenderableWidget(tileSize(y));
 		y += ROW_H + GAP;
 
-		addRenderableWidget(Button.builder(Component.literal("Done"), b -> done())
-				.bounds(left, y, COL_W, ROW_H)
+		// Performance shares Done's row rather than taking one of its own: the block is already
+		// as tall as the shortest window allows (see GAP), and a row nobody can click is worse
+		// than two half-width buttons.
+		int halfW = (COL_W - GAP) / 2;
+		addRenderableWidget(Button.builder(Component.literal("Performance"), b -> openPerformance())
+				.bounds(left, y, halfW, ROW_H)
 				.build());
+		addRenderableWidget(Button.builder(Component.literal("Done"), b -> done())
+				.bounds(left + COL_W - halfW, y, halfW, ROW_H)
+				.build());
+	}
+
+	/** The drawing-cost settings live on a screen of their own; every edit so far is kept. */
+	private void openPerformance() {
+		ProfileManager.saveCurrent();
+		minecraft.gui.setScreen(new PerformanceScreen());
 	}
 
 	/**

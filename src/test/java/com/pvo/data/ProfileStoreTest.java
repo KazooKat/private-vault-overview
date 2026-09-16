@@ -185,6 +185,10 @@ class ProfileStoreTest {
         p.autoNaming = true;
         p.showStackNumbers = true;
         p.customSort = true;
+        p.sortLocked = true;
+        p.enchantMarker = false;
+        p.spritesHoveredOnly = true;
+        p.flatGrid = true;
         VaultEntry e = p.createNext();
         e.colorArgb = 0xFF3366CC;
         e.sortIndex = 7;
@@ -197,6 +201,10 @@ class ProfileStoreTest {
         assertTrue(q.autoNaming);
         assertTrue(q.showStackNumbers);
         assertTrue(q.customSort);
+        assertTrue(q.sortLocked);
+        assertFalse(q.enchantMarker);
+        assertTrue(q.spritesHoveredOnly);
+        assertTrue(q.flatGrid);
         VaultEntry r = q.byId(1);
         assertEquals(0xFF3366CC, r.colorArgb);
         assertEquals(7, r.sortIndex);
@@ -218,6 +226,10 @@ class ProfileStoreTest {
         assertFalse(p.autoNaming);
         assertFalse(p.showStackNumbers);
         assertFalse(p.customSort);
+        assertFalse(p.sortLocked, "a file from before the lock existed loads unlocked");
+        assertTrue(p.enchantMarker, "a file from before the performance screen draws everything");
+        assertFalse(p.spritesHoveredOnly);
+        assertFalse(p.flatGrid);
         VaultEntry e = p.byId(1);
         assertEquals(0, e.colorArgb, "0 means no colour set, not transparent black");
         assertEquals(0, e.sortIndex);

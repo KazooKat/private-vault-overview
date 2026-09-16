@@ -8,6 +8,7 @@ import com.pvo.client.data.ProfileManager;
 import com.pvo.client.gui.GalleryScreen;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -40,6 +41,8 @@ public class PvoClient implements ClientModInitializer {
 
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> ProfileManager.onJoin());
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ProfileManager.onDisconnect());
+		// Saves are written off-thread; a quit must not race the last one to the exit.
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ProfileManager.flushSaves());
 
 		CaptureGlue.register(CONTROLLER);
 

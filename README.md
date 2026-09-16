@@ -146,6 +146,13 @@ Turning custom sorting on records the order the gallery was already showing, so 
 at the moment you switch. Turning it off and on again keeps an arrangement you made rather than
 flattening it back to numeric.
 
+Once the tiles are where you want them, the **Lock:** button beside **Sort:** keeps them there.
+With the lock on, the custom order still shows but nothing can be dragged — a press on a tile opens
+the vault at once, exactly as it does in numeric mode. The button is greyed out in numeric mode,
+where there is no arrangement to protect, and the lock is remembered per profile.
+
+![The title bar with the lock on](docs/screenshots/gallery-locked.png)
+
 ## The ender chest
 
 Every server has an ender chest whether or not it sells vaults, so it gets a pinned tile of its
@@ -195,6 +202,28 @@ not make another server's `/pv` wrong.
 | **Auto-add typed vaults** | On | Make a tile for a vault command you typed that has none. |
 | **Ender chest tile** | On | Show the pinned ender chest tile, and claim `/ec` for it. |
 | **Tile size** | Small | How big the tiles are drawn: **Small**, **Medium** or **Large**. |
+| **Performance** | | Opens the screen below. |
+
+### Performance
+
+The gallery draws every visible cell every frame, and a window full of full vaults is a thousand
+item sprites. Most machines do not notice. For the ones that do, **Settings → Performance** has
+three switches, each of which draws less:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Enchant marker** | On | Tints the slot behind an enchanted item purple. This is what stands in for the enchantment glint, which the gallery never draws: the game re-renders a glinting sprite from scratch every frame instead of serving it from its cache, and a vault of enchanted gear is exactly the case that made the gallery slow. The tint is free. |
+| **Item sprites** | All | **Hovered tile** draws sprites only in the tile under the cursor and a plain grey square in every other filled cell. The sprites are most of what the gallery costs. |
+| **Cell grid** | Lines | **Flat** drops the lines between cells and draws each grid as one block. The last few percent. |
+
+![The performance screen](docs/screenshots/performance-screen.png)
+
+![The gallery with all three switched: no sprites, flat grids](docs/screenshots/gallery-reduced.png)
+
+Everything else is done for you: tiles scrolled out of view are never drawn, a vault's contents are
+decoded once and cached, and the profile is written to disk on a background thread so that a star
+clicked in a gallery of three hundred vaults does not stall the game while sixteen megabytes of JSON
+go out.
 
 Every change is written as you make it and saved on the way out, so <kbd>Esc</kbd> saves exactly as
 **Done** does — there is nothing to discard.

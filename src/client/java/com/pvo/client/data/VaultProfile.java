@@ -52,6 +52,82 @@ public class VaultProfile {
 	public boolean customSort = false;
 
 	/**
+	 * Keep the custom order as it is: tiles still show in {@link VaultEntry#sortIndex} order but
+	 * can no longer be dragged, and a press on one opens the vault at once, as it does in numeric
+	 * mode. Only consulted while {@link #customSort} is on -- see {@link #dragEnabled()} -- and
+	 * left alone when that is switched off, so the lock is still where the player left it when
+	 * custom sorting comes back.
+	 */
+	public boolean sortLocked = false;
+
+	/**
+	 * May tiles be dragged into a new order right now? Custom sorting on and the lock off. The one
+	 * question the gallery asks before treating a press as the start of a drag, so the two settings
+	 * cannot be read in different combinations by different callers.
+	 */
+	public boolean dragEnabled() {
+		return customSort && !sortLocked;
+	}
+
+	// ---------------------------------------------------------------- performance settings
+
+	/**
+	 * Tint the slot behind an enchanted item. This is what stands in for the enchantment glint,
+	 * which the gallery never draws: a glinting sprite is re-rendered by the game every frame
+	 * instead of served from its item cache, and a wall of enchanted gear is what turns a gallery
+	 * of hundreds of cells from cheap into a frame-rate problem. The tint is one coloured slot,
+	 * already drawn, in a different colour -- no extra work at all.
+	 */
+	public boolean enchantMarker = true;
+
+	/**
+	 * Draw item sprites only in the tile under the cursor, and a plain filled marker in every
+	 * other cell. Each sprite is a model lookup and an atlas blit every frame, and a full window of
+	 * full vaults is a thousand of them; a marker is one flat quad. Off by default -- the sprites
+	 * are the gallery -- for a player with a hundred vaults and a machine that cannot keep up.
+	 */
+	public boolean spritesHoveredOnly = false;
+
+	/**
+	 * Draw each tile's grid as one dark block instead of a cell per slot. The cells are drawn as
+	 * a block plus its gap lines already, so this only saves the lines -- thirteen quads a tile --
+	 * and is the last few percent for a gallery that is still too heavy with the sprites off.
+	 */
+	public boolean flatGrid = false;
+
+	/**
+	 * A copy that can be serialised on another thread while this one goes on being edited: every
+	 * field and every entry copied, so a star clicked a moment after a save cannot end up half in
+	 * the file. Entries share their {@link VaultEntry#contents} arrays, which is safe because
+	 * nothing ever edits one in place -- a capture replaces the array whole -- and necessary
+	 * because they are nearly all of a profile's weight: three hundred vaults of contents is
+	 * sixteen megabytes of JSON, and copying that per save would cost what the thread saves.
+	 */
+	public VaultProfile snapshot() {
+		VaultProfile p = new VaultProfile();
+		p.formatVersion = formatVersion;
+		p.commandBase = commandBase;
+		p.autoNaming = autoNaming;
+		p.showStackNumbers = showStackNumbers;
+		p.customSort = customSort;
+		p.sortLocked = sortLocked;
+		p.enchantMarker = enchantMarker;
+		p.spritesHoveredOnly = spritesHoveredOnly;
+		p.flatGrid = flatGrid;
+		p.tileCell = tileCell;
+		p.autoAdd = autoAdd;
+		p.showEnderChest = showEnderChest;
+		p.nextIdFloor = nextIdFloor;
+		p.enderChest = enderChest == null ? null : enderChest.copy();
+
+		for (VaultEntry e : entries) {
+			p.entries.add(e.copy());
+		}
+
+		return p;
+	}
+
+	/**
 	 * The three mini cell pitches the gallery offers. Small is the size it shipped with, and the
 	 * one {@link #effectiveTileCell()} falls back to.
 	 */
@@ -295,11 +371,21 @@ public class VaultProfile {
 	 * this, so a bookmarked vault keeps its place relative to the other bookmarked ones.
 	 */
 	public List<Integer> orderedIds(boolean customSort) {
+		return orderedEntries(customSort).stream().map(e -> e.id).toList();
+	}
+
+	/**
+	 * The entries themselves in the order of {@link #orderedIds}, for a caller that needs more
+	 * than the id of each -- the gallery, which splits them by bookmark on every frame. Handing
+	 * back the entries spares it a {@link #byId} scan per id, which at a few hundred vaults is a
+	 * few hundred passes over the list per frame for nothing.
+	 */
+	public List<VaultEntry> orderedEntries(boolean customSort) {
 		Comparator<VaultEntry> order = customSort
 				? Comparator.comparingInt((VaultEntry e) -> e.sortIndex).thenComparingInt(e -> e.id)
 				: Comparator.comparingInt(e -> e.id);
 
-		return entries.stream().sorted(order).map(e -> e.id).toList();
+		return entries.stream().sorted(order).toList();
 	}
 
 	/**

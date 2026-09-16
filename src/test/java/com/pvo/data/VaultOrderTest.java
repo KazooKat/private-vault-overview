@@ -244,4 +244,58 @@ class VaultOrderTest {
         assertEquals(List.of(4, 1, 2, 3), p.orderedIds(true));
         assertEquals(List.of(0, 1, 2, 3), sortIndicesById(p, 4, 1, 2, 3));
     }
+
+    // ------------------------------------------------------------------ orderedEntries
+
+    /** The entries come back in exactly the order their ids do, in both modes. */
+    @Test void orderedEntriesMatchesOrderedIds() {
+        VaultProfile p = profileWith(new int[] {3, 1, 2}, new int[] {1, 2, 0});
+
+        for (boolean custom : new boolean[] {false, true}) {
+            List<Integer> fromEntries = p.orderedEntries(custom).stream().map(e -> e.id).toList();
+            assertEquals(p.orderedIds(custom), fromEntries);
+        }
+
+        assertEquals(List.of(2, 3, 1), p.orderedIds(true));
+    }
+
+    // ------------------------------------------------------------------ the lock
+
+    /** Fresh profile: numeric mode, nothing draggable. */
+    @Test void dragIsOffByDefault() {
+        assertFalse(new VaultProfile().dragEnabled());
+    }
+
+    @Test void dragIsOnWithCustomSortAndNoLock() {
+        VaultProfile p = new VaultProfile();
+        p.setCustomSort(true);
+        assertTrue(p.dragEnabled());
+    }
+
+    /** The lock is what the button is for: custom order kept on screen, drag switched off. */
+    @Test void lockTurnsDragOffWhileCustomSortStaysOn() {
+        VaultProfile p = profileWith(new int[] {1, 2, 3}, new int[] {2, 0, 1});
+        p.setCustomSort(true);
+        p.sortLocked = true;
+
+        assertFalse(p.dragEnabled());
+        assertTrue(p.customSort, "locking is not the same as leaving custom mode");
+        assertEquals(List.of(2, 3, 1), p.orderedIds(true), "the arranged order is still the order shown");
+    }
+
+    /** A lock set in numeric mode is inert there and still in force when custom sorting returns. */
+    @Test void lockSurvivesLeavingAndRejoiningCustomMode() {
+        VaultProfile p = new VaultProfile();
+        p.sortLocked = true;
+        assertFalse(p.dragEnabled());
+
+        p.setCustomSort(true);
+        assertFalse(p.dragEnabled());
+        p.setCustomSort(false);
+        p.setCustomSort(true);
+        assertFalse(p.dragEnabled());
+
+        p.sortLocked = false;
+        assertTrue(p.dragEnabled());
+    }
 }

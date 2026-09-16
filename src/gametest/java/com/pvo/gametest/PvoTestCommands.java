@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 
 import net.minecraft.commands.Commands;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
@@ -16,6 +17,7 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.item.enchantment.Enchantments;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -85,6 +87,9 @@ public class PvoTestCommands implements ModInitializer {
 		container.setItem(4, new ItemStack(Items.GOLDEN_APPLE, 3));
 		container.setItem(8, packedShulkerBox());
 		container.setItem(13, new ItemStack(Items.NETHERITE_INGOT, 2));
+		// Enchanted, so a vault holds the one kind of stack the gallery refuses to draw with its
+		// glint. Iron rather than diamond or gold: the search phases query both of those words.
+		container.setItem(17, enchantedPickaxe(player));
 		container.setItem(22, new ItemStack(Items.ENDER_PEARL, 16));
 		container.setItem(26, new ItemStack(Items.EMERALD, 7));
 
@@ -106,6 +111,12 @@ public class PvoTestCommands implements ModInitializer {
 	 * nothing about the capture path is special-cased for this, and the client decodes it with the
 	 * same stack codec it decodes the diamonds beside it with.
 	 */
+	private static ItemStack enchantedPickaxe(ServerPlayer player) {
+		ItemStack pick = new ItemStack(Items.IRON_PICKAXE);
+		pick.enchant(player.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.EFFICIENCY), 1);
+		return pick;
+	}
+
 	private static ItemStack packedShulkerBox() {
 		List<ItemStack> packed = new ArrayList<>(Collections.nCopies(SHULKER_SLOTS, ItemStack.EMPTY));
 		packed.set(0, new ItemStack(Items.GOLD_INGOT, 32));

@@ -137,6 +137,16 @@ public class GalleryScreen extends Screen {
 
 	private static final int COL_PENCIL = 0xFFCCCCCC;
 	private static final int COL_SLOT = 0xFF212121;
+
+	/**
+	 * The slot behind an enchanted item: a purple the glint would have been, in the colour of the
+	 * enchanting table's own text. Under the sprite, so it must stay dark enough for the sprite to
+	 * read on top of it; see {@code VaultProfile.enchantMarker} for why there is no glint.
+	 */
+	private static final int COL_SLOT_ENCHANTED = 0xFF3B2A5A;
+
+	/** A filled cell drawn without its sprite, when the profile asks for sprites on hover only. */
+	private static final int COL_SLOT_FILLED = 0xFF4A4A4A;
 	private static final int COL_PLUS = 0xFF9A9A9A;
 
 	/** White, and drawn with the font's shadow, because the digits sit on top of item sprites. */
@@ -198,6 +208,12 @@ public class GalleryScreen extends Screen {
 	private EditBox searchBox;
 
 	/**
+	 * The lock toggle, held so {@link #toggleSort} can grey it out: it only means anything while
+	 * custom sorting is on, and a button that can be pressed but does nothing is a broken button.
+	 */
+	private Button lockButton;
+
+	/**
 	 * What is in the search box. Kept out of the widget so a window resize, which rebuilds every
 	 * widget, does not silently drop the filter the player is looking at.
 	 */
@@ -209,8 +225,8 @@ public class GalleryScreen extends Screen {
 	private int scrollY;
 
 	/**
-	 * The vault a left press landed on inside a tile body while custom sorting is on, or
-	 * {@link #NO_PRESS}. Written in {@link #mouseClicked} and nowhere else, which is the point:
+	 * The vault a left press landed on inside a tile body while dragging is enabled -- custom
+	 * sorting on and the lock off -- or {@link #NO_PRESS}. Written in {@link #mouseClicked} and nowhere else, which is the point:
 	 * {@link #mouseDragged} is a separate callback with no way of knowing that mouseClicked
 	 * returned early on the star or the pencil, so only a press that reached the body branch
 	 * leaves a draggable tile behind.
@@ -238,8 +254,8 @@ public class GalleryScreen extends Screen {
 	// ---------------------------------------------------------------- layout
 
 	/**
-	 * Builds the title bar: the search box on the left, the sort-mode toggle and Settings on the
-	 * right.
+	 * Builds the title bar: the search box on the left, then the lock, the sort-mode toggle and
+	 * Settings on the right.
 	 *
 	 * <p>Real widgets rather than more hand-tested zones, unlike the tiles': they sit in the title
 	 * bar, outside the scissored viewport the tile hit-testing is written against, and
@@ -257,16 +273,27 @@ public class GalleryScreen extends Screen {
 	protected void init() {
 		clearDrag();
 
-		// Sized from the longer of the two labels rather than from a constant, so the button
+		VaultProfile profile = ProfileManager.current();
+
+		// Sized from the longer of the two labels rather than from a constant, so a button
 		// cannot end up narrower than the word it has to show after a relabel.
 		int sortW = Math.max(font.width(sortText(false)), font.width(sortText(true))) + BUTTON_PAD;
 		int sortX = width - SETTINGS_W - TileLayout.GAP - BUTTON_GAP - sortW;
 
-		// First, so Tab walks the bar left to right.
-		addSearchBox(sortX - BUTTON_GAP);
+		int lockW = Math.max(font.width(lockText(false)), font.width(lockText(true))) + BUTTON_PAD;
+		int lockX = sortX - BUTTON_GAP - lockW;
 
-		addRenderableWidget(Button.builder(Component.literal(sortText(ProfileManager.current().customSort)),
-						this::toggleSort)
+		// First, so Tab walks the bar left to right.
+		addSearchBox(lockX - BUTTON_GAP);
+
+		// Left of the sort toggle it qualifies. Greyed out rather than hidden in numeric mode:
+		// hiding it would shift the sort button under the cursor that just pressed it.
+		lockButton = addRenderableWidget(Button.builder(Component.literal(lockText(profile.sortLocked)), this::toggleLock)
+				.bounds(lockX, 0, lockW, TITLE_BAR_H)
+				.build());
+		lockButton.active = profile.customSort;
+
+		addRenderableWidget(Button.builder(Component.literal(sortText(profile.customSort)), this::toggleSort)
 				.bounds(sortX, 0, sortW, TITLE_BAR_H)
 				.build());
 
@@ -327,6 +354,10 @@ public class GalleryScreen extends Screen {
 		return customSort ? "Sort: Custom" : "Sort: Numeric";
 	}
 
+	private static String lockText(boolean locked) {
+		return locked ? "Lock: On" : "Lock: Off";
+	}
+
 	/**
 	 * Flips the sort mode and saves.
 	 *
@@ -345,6 +376,20 @@ public class GalleryScreen extends Screen {
 		profile.setCustomSort(!profile.customSort);
 		ProfileManager.saveCurrent();
 		button.setMessage(Component.literal(sortText(profile.customSort)));
+		lockButton.active = profile.customSort;
+		clearDrag();
+	}
+
+	/**
+	 * Flips the lock and saves. The lock only changes what a press does from now on, so the drag
+	 * state is dropped for the same reason {@link #toggleSort} drops it: a press taken under the
+	 * old rule must not be finished under the new one.
+	 */
+	private void toggleLock(Button button) {
+		VaultProfile profile = ProfileManager.current();
+		profile.sortLocked = !profile.sortLocked;
+		ProfileManager.saveCurrent();
+		button.setMessage(Component.literal(lockText(profile.sortLocked)));
 		clearDrag();
 	}
 
@@ -392,15 +437,18 @@ public class GalleryScreen extends Screen {
 		return TileLayout.of(ProfileManager.current().effectiveTileCell());
 	}
 
+	/**
+	 * Walks the entries rather than the ids: this runs twice a frame over every vault, and looking
+	 * each id up again would be a scan of the whole list per vault -- a hundred thousand steps a
+	 * frame at three hundred vaults, for an answer the sorted entries already hold.
+	 */
 	private List<Integer> sectionIds(boolean bookmarked) {
 		VaultProfile profile = ProfileManager.current();
 		List<Integer> ids = new ArrayList<>();
 
-		for (int id : profile.orderedIds(profile.customSort)) {
-			VaultEntry e = profile.byId(id);
-
-			if (e != null && e.bookmarked == bookmarked) {
-				ids.add(id);
+		for (VaultEntry e : profile.orderedEntries(profile.customSort)) {
+			if (e.bookmarked == bookmarked) {
+				ids.add(e.id);
 			}
 		}
 
@@ -491,7 +539,13 @@ public class GalleryScreen extends Screen {
 
 		clampScroll(m, favorites, normals);
 
-		boolean showCounts = profile.showStackNumbers || leftShiftDown();
+		// Read once per frame and passed down, like the metrics: a setting flipped mid-frame
+		// cannot draw half a gallery one way and half the other.
+		FrameOptions opts = new FrameOptions(
+				profile.showStackNumbers || leftShiftDown(),
+				profile.enchantMarker,
+				!profile.spritesHoveredOnly,
+				profile.flatGrid);
 
 		// Null unless a drag is genuinely in flight past the slop circle. Resolved once: the
 		// insertion bar and the ghost must agree about which tile is being carried.
@@ -547,7 +601,7 @@ public class GalleryScreen extends Screen {
 					continue;
 				}
 
-				ItemStack cellStack = drawVaultTile(g, m, r, entry, hovered, mouseX, mouseY, showCounts);
+				ItemStack cellStack = drawVaultTile(g, m, r, entry, hovered, mouseX, mouseY, opts);
 
 				if (!cellStack.isEmpty()) {
 					hoveredStack = cellStack;
@@ -702,16 +756,29 @@ public class GalleryScreen extends Screen {
 	}
 
 	/**
+	 * The per-frame drawing choices, resolved once in {@link #extractRenderState} from the profile
+	 * and the keyboard and handed down to every tile.
+	 *
+	 * @param showCounts        cells carry their stack size
+	 * @param enchantMarker     an enchanted item's slot is tinted; see {@code VaultProfile.enchantMarker}
+	 * @param spritesEverywhere item sprites in every tile, not only the hovered one
+	 * @param flatGrid          one dark block per grid instead of a cell per slot
+	 */
+	private record FrameOptions(boolean showCounts, boolean enchantMarker, boolean spritesEverywhere, boolean flatGrid) {
+	}
+
+	/**
 	 * Draws one vault tile.
 	 *
-	 * @param showCounts whether cells should carry their stack size, decided once for the frame
+	 * @param opts the frame's drawing choices, decided once for the frame
 	 * @return the stack under the cursor, or {@link ItemStack#EMPTY} if the cursor is elsewhere
 	 */
 	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r, VaultEntry entry,
-			boolean hovered, int mouseX, int mouseY, boolean showCounts) {
+			boolean hovered, int mouseX, int mouseY, FrameOptions opts) {
 		boolean unseen = isUnseen(entry);
+		int background = tileBackground(unseen, hovered);
 
-		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), tileBackground(unseen, hovered));
+		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), background);
 		g.outline(r.x(), r.y(), r.w(), r.h(), tileBorder(entry, hovered));
 
 		g.item(iconFor(entry), r.x() + 8, r.y() + 2);
@@ -734,8 +801,8 @@ public class GalleryScreen extends Screen {
 		}
 
 		ItemStack hoveredStack = unseen
-				? drawUnseenGrid(g, m, r)
-				: drawContentsGrid(g, m, r, entry, hovered, mouseX, mouseY, showCounts);
+				? drawUnseenGrid(g, m, r, background, opts)
+				: drawContentsGrid(g, m, r, entry, hovered, mouseX, mouseY, background, opts);
 
 		if (hovered) {
 			TileLayout.Rect zone = editZone(r);
@@ -805,7 +872,7 @@ public class GalleryScreen extends Screen {
 	 * something the player cannot see.
 	 */
 	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r,
-			VaultEntry entry, boolean tileHovered, int mouseX, int mouseY, boolean showCounts) {
+			VaultEntry entry, boolean tileHovered, int mouseX, int mouseY, int background, FrameOptions opts) {
 		// Decoding is cached but the wrapper is not, so this runs once per tile per frame.
 		List<ItemStack> contents = ProfileManager.decodedContents(entry);
 
@@ -814,6 +881,8 @@ public class GalleryScreen extends Screen {
 		int gridX = r.x() + TileLayout.GRID_X;
 		int gridY = r.y() + TileLayout.GRID_Y;
 
+		drawCells(g, gridX, gridY, cell, rows, 0, COL_SLOT, background, opts.flatGrid());
+
 		ItemStack hoveredStack = ItemStack.EMPTY;
 		Matrix3x2fStack pose = g.pose();
 
@@ -821,42 +890,53 @@ public class GalleryScreen extends Screen {
 		// below is gated on it.
 		boolean searching = SearchMatcher.isActive(query);
 
+		// The hovered tile always gets its sprites: that is the one the player is looking at,
+		// and the one whose tooltip names what the cursor is on.
+		boolean sprites = opts.spritesEverywhere() || tileHovered;
+
 		// Laid out by rows, but stopped at the stored length: a 5-slot hopper is one row with
 		// five entries, so rows * 9 would read past the end of what was captured.
 		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
 
-		for (int i = 0; i < rows * TileLayout.GRID_COLS; i++) {
-			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
-			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
-
-			g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SLOT);
-
-			if (i >= slots) {
-				continue;
-			}
-
+		for (int i = 0; i < slots; i++) {
 			ItemStack stack = contents.get(i);
 
 			if (stack.isEmpty()) {
 				continue;
 			}
 
-			// Translate first, then scale: the item's x/y are transformed by the pose, so passing
-			// screen coordinates in would land the sprite at that multiple of them instead.
-			pose.pushMatrix();
-			pose.translate(cx, cy);
-			// The sprite fills its cell whatever size the cell is, so a larger setting really does
-			// draw larger items rather than the same 12px item in more empty space.
-			pose.scale(cell / ITEM_PX, cell / ITEM_PX);
-			// No itemDecorations: vanilla's decoration layer draws the count at full size, which
-			// is unreadable over a cell this small. drawCount below is the half-scale replacement,
-			// and the hover tooltip carries the number regardless.
-			g.item(stack, 0, 0);
-			pose.popMatrix();
+			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
+			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
+
+			// The stand-in for the glint the decode cache switched off: the slot itself, in a
+			// colour. Under the sprite, so it costs one quad and hides nothing. isEnchanted, not
+			// hasFoil -- the latter is exactly what the cache turned off.
+			if (opts.enchantMarker() && stack.isEnchanted()) {
+				g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SLOT_ENCHANTED);
+			}
+
+			if (sprites) {
+				// Translate first, then scale: the item's x/y are transformed by the pose, so
+				// passing screen coordinates in would land the sprite at that multiple of them.
+				pose.pushMatrix();
+				pose.translate(cx, cy);
+				// The sprite fills its cell whatever size the cell is, so a larger setting really
+				// does draw larger items rather than the same 12px item in more empty space.
+				pose.scale(cell / ITEM_PX, cell / ITEM_PX);
+				// No itemDecorations: vanilla's decoration layer draws the count at full size,
+				// which is unreadable over a cell this small. drawCount below is the half-scale
+				// replacement, and the hover tooltip carries the number regardless.
+				g.item(stack, 0, 0);
+				pose.popMatrix();
+			} else {
+				// A filled cell with no sprite: a lighter square, inset so the slot still reads
+				// as a slot. Says "something is here" for the cost of one flat quad.
+				g.fill(cx + 2, cy + 2, cx + cell - 3, cy + cell - 3, COL_SLOT_FILLED);
+			}
 
 			// After the item, so the digits land on top of the sprite rather than under it. A
 			// single item says nothing worth the pixels, so only real stacks are labelled.
-			if (showCounts && stack.getCount() > 1) {
+			if (opts.showCounts() && stack.getCount() > 1) {
 				drawCount(g, cell, cx, cy, stack.getCount());
 			}
 
@@ -910,17 +990,57 @@ public class GalleryScreen extends Screen {
 		pose.popMatrix();
 	}
 
+	/**
+	 * The empty cells of a grid: one block of cell colour with the gaps drawn back over it in the
+	 * tile's own background. Fourteen quads for a full grid where a quad per cell was fifty-four,
+	 * and every quad the GUI is handed is sorted and meshed again each frame, so a window of forty
+	 * tiles is sixteen hundred fewer of them. Pixel-identical to the per-cell fills it replaced.
+	 *
+	 * @param rows      how many rows the grid has; nothing is drawn for none
+	 * @param inset     how far each cell sits in from its pitch on every side -- 0 for the ordinary
+	 *                  grid, 1 for the unseen one, whose cells were always drawn a pixel smaller
+	 * @param cellColor the cells
+	 * @param gapColor  the tile background the gaps show; the caller has already filled it
+	 * @param flat      skip the gaps altogether: one block, no cells, for the player who would
+	 *                  rather have the frames than the grid lines
+	 */
+	private static void drawCells(GuiGraphicsExtractor g, int gridX, int gridY, int cell, int rows, int inset,
+			int cellColor, int gapColor, boolean flat) {
+		if (rows <= 0) {
+			return;
+		}
+
+		int w = TileLayout.GRID_COLS * cell - 1;
+		int h = rows * cell - 1;
+		g.fill(gridX + inset, gridY + inset, gridX + w, gridY + h, cellColor);
+
+		if (flat) {
+			return;
+		}
+
+		// A cell ends one pixel short of its pitch, and an inset cell starts one pixel late as
+		// well, so the gap between two is 1 + inset wide and sits just before the pitch boundary.
+		int gap = 1 + inset;
+
+		for (int c = 1; c < TileLayout.GRID_COLS; c++) {
+			int x = gridX + c * cell - 1;
+			g.fill(x, gridY + inset, x + gap, gridY + h, gapColor);
+		}
+
+		for (int row = 1; row < rows; row++) {
+			int y = gridY + row * cell - 1;
+			g.fill(gridX + inset, y, gridX + w, y + gap, gapColor);
+		}
+	}
+
 	/** Empty cells and a diagonal watermark for a vault nobody has opened yet. */
-	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r) {
+	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r, int background,
+			FrameOptions opts) {
 		int cell = m.cell();
 		int gridX = r.x() + TileLayout.GRID_X;
 		int gridY = r.y() + TileLayout.GRID_Y;
 
-		for (int i = 0; i < TileLayout.GRID_ROWS * TileLayout.GRID_COLS; i++) {
-			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
-			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
-			g.fill(cx + 1, cy + 1, cx + cell - 1, cy + cell - 1, COL_UNSEEN_CELL);
-		}
+		drawCells(g, gridX, gridY, cell, TileLayout.GRID_ROWS, 1, COL_UNSEEN_CELL, background, opts.flatGrid());
 
 		Matrix3x2fStack pose = g.pose();
 		pose.pushMatrix();
@@ -1103,20 +1223,22 @@ public class GalleryScreen extends Screen {
 				return true;
 			}
 
-			// Numeric mode is untouched by any of the drag machinery: the command runs on the
-			// press, exactly as it always has, and pressedId stays NO_PRESS so mouseDragged and
-			// mouseReleased below fall straight through to the base class.
+			// Numeric mode -- and custom mode with the lock on -- is untouched by any of the drag
+			// machinery: the command runs on the press, exactly as it always has, and pressedId
+			// stays NO_PRESS so mouseDragged and mouseReleased below fall straight through to the
+			// base class. dragEnabled is the one place those two settings are read together.
 			//
 			// So is the pinned tile, in either mode. It is the only tile in its section, so there
 			// is nowhere to drag it to and no order it could take part in -- and returning here is
 			// what keeps it out of pressedId, which every part of the drag hangs off.
-			if (isEnder(entry) || !ProfileManager.current().customSort) {
+			if (isEnder(entry) || !ProfileManager.current().dragEnabled()) {
 				runVault(entry);
 				return true;
 			}
 
-			// Custom mode: this press might be the start of a drag, so nothing happens until the
-			// button comes up. This is the only place pressedId is set -- see its field comment.
+			// Custom mode, unlocked: this press might be the start of a drag, so nothing happens
+			// until the button comes up. This is the only place pressedId is set -- see its field
+			// comment.
 			pressedId = entry.id;
 			pressX = mx;
 			pressY = my;

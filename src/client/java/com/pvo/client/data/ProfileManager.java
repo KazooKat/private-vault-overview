@@ -7,6 +7,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +21,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 /**
@@ -62,6 +70,16 @@ public final class ProfileManager {
 	 */
 	private static final Map<Integer, List<ItemStack>> DECODE_CACHE = new HashMap<>();
 
+	/** One thread, so saves land in the order they were asked for. Daemon: it must not keep the game alive. */
+	private static final ExecutorService SAVER = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "pvo-profile-save");
+		t.setDaemon(true);
+		return t;
+	});
+
+	/** The most recently queued save, which is the one {@link #flushSaves} waits for. */
+	private static Future<?> lastSave = CompletableFuture.completedFuture(null);
+
 	private ProfileManager() {
 	}
 
@@ -80,6 +98,8 @@ public final class ProfileManager {
 	 * in force. Reports a corrupt or unreadable profile to the player via a toast.
 	 */
 	public static void onJoin() {
+		// A rejoin reads the file the leave queued a write of; it has to be there first.
+		flushSaves();
 		DECODE_CACHE.clear();
 
 		Path path;
@@ -127,14 +147,25 @@ public final class ProfileManager {
 	/** Saves the current profile and drops it, so nothing leaks into the next destination. */
 	public static void onDisconnect() {
 		saveCurrent();
+		// Waited for here rather than left to the next join: a quit to desktop is a disconnect
+		// too, and the process may not be around long enough for a daemon thread to finish.
+		flushSaves();
 		current = new VaultProfile();
 		currentPath = null;
 		DECODE_CACHE.clear();
 	}
 
 	/**
-	 * Writes the current profile to disk. Synchronous -- a profile is a few kilobytes of JSON,
-	 * and doing it inline means an edit is durable the moment the player made it.
+	 * Writes the current profile to disk, from a background thread.
+	 *
+	 * <p>Used to be synchronous, on the grounds that a profile is a few kilobytes. It is not: it
+	 * is a few kilobytes <em>per vault</em>, and at three hundred full vaults the JSON is sixteen
+	 * megabytes and takes over a hundred milliseconds to write -- a visible hitch on every star,
+	 * drag and capture. So the profile is copied ({@link VaultProfile#snapshot}, cheap) on this
+	 * thread and serialised and written on {@link #SAVER}. Saves queue in order on that single
+	 * thread, so the last one asked for is the one on disk.
+	 *
+	 * <p>Anything that then reads the file -- a rejoin, a quit -- must {@link #flushSaves} first.
 	 */
 	public static void saveCurrent() {
 		if (currentPath == null) {
@@ -142,11 +173,34 @@ public final class ProfileManager {
 			return;
 		}
 
+		Path path = currentPath;
+		VaultProfile snapshot = current.snapshot();
+
+		lastSave = SAVER.submit(() -> {
+			try {
+				ProfileStore.save(path, snapshot);
+			} catch (UncheckedIOException e) {
+				LOGGER.error("Could not write vault profile {}", path, e);
+				// The toast is a GUI object, and so is the thread it may be made on.
+				Minecraft.getInstance().execute(() -> toast("Could not save profile"));
+			}
+		});
+	}
+
+	/**
+	 * Waits for every save asked for so far to reach the disk. Called before the file is read
+	 * back (a rejoin) and before the game exits, and safe to call at any time -- there is nothing
+	 * to wait for, or there is and it is short.
+	 */
+	public static void flushSaves() {
 		try {
-			ProfileStore.save(currentPath, current);
-		} catch (UncheckedIOException e) {
-			LOGGER.error("Could not write vault profile {}", currentPath, e);
-			toast("Could not save profile");
+			lastSave.get(30, TimeUnit.SECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (ExecutionException | TimeoutException e) {
+			// The task catches its own I/O failure, so this is something unexpected: log it and
+			// carry on, since there is nothing a caller could do differently.
+			LOGGER.error("A vault profile save did not finish", e);
 		}
 	}
 
@@ -184,6 +238,19 @@ public final class ProfileManager {
 			} catch (RuntimeException e) {
 				LOGGER.error("Could not decode the stored contents of vault {}", entry.id, e);
 				return List.of();
+			}
+
+			// No glint, ever, on the stacks the gallery draws. The GUI caches an item's rendering
+			// in an atlas keyed by its model, but a foiled stack is flagged animated and redrawn
+			// from scratch every frame -- and a gallery is hundreds of cells, dozens of them
+			// enchanted gear. Set here, once per decode, rather than copied per frame: these
+			// stacks are this cache's own, never written back to the profile, and the enchantments
+			// themselves are untouched, so the tooltip still lists them and the gallery marks the
+			// cell its own cheaper way. See VaultProfile.enchantMarker.
+			for (ItemStack stack : cached) {
+				if (stack.hasFoil()) {
+					stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
+				}
 			}
 
 			DECODE_CACHE.put(entry.id, cached);
