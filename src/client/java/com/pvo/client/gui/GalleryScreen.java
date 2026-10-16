@@ -29,6 +29,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -219,6 +220,19 @@ public class GalleryScreen extends Screen {
 	 */
 	private String query = "";
 
+	/**
+	 * The vaults that hold something {@link #hitsQuery} answers, by id; everything else is hidden
+	 * while that query is in the box. See {@link #shownBySearch}.
+	 *
+	 * <p>Worked out once per query rather than once per frame: answering it walks every stored stack
+	 * of every vault, shulker boxes included, where drawing only walks the tiles on screen. Holding
+	 * it for the life of the screen is safe because contents cannot change under an open gallery --
+	 * a capture needs the vault's own container open, which closes this screen, and every way back
+	 * builds a new one.
+	 */
+	private Set<Integer> hitIds = Set.of();
+	private String hitsQuery = "";
+
 	/** False when the bar was too narrow to hold the heading and a usable search box both. */
 	private boolean titleFits = true;
 
@@ -331,7 +345,15 @@ public class GalleryScreen extends Screen {
 		// Value before responder: setValue runs the responder, and this method runs again on every
 		// resize -- with them the other way round, restoring the box would be a no-op write.
 		searchBox.setValue(query);
-		searchBox.setResponder(typed -> query = typed);
+		searchBox.setResponder(typed -> {
+			// Back to the top on every change: the search hides tiles, so the gallery reflows under
+			// the player, and wherever they were scrolled to no longer holds what it held.
+			if (!typed.equals(query)) {
+				scrollY = 0;
+			}
+
+			query = typed;
+		});
 		addRenderableWidget(searchBox);
 	}
 
@@ -411,15 +433,78 @@ public class GalleryScreen extends Screen {
 	}
 
 	/**
-	 * The pinned ender chest tile's id, or null when the player has the tile switched off -- which
-	 * is what {@link TileLayout} reads as "no such section".
+	 * The pinned ender chest tile's id, or null when the player has the tile switched off or a
+	 * search is hiding it -- which is what {@link TileLayout} reads as "no such section".
 	 *
 	 * <p>Asked of the profile on every layout rather than cached, exactly as the two id lists are:
 	 * the setting can be flipped in the Settings screen and the gallery is rebuilt from the profile
 	 * every frame regardless.
 	 */
-	private static Integer enderId() {
-		return ProfileManager.current().showEnderChest ? VaultProfile.ENDER_ID : null;
+	private Integer enderId() {
+		VaultProfile profile = ProfileManager.current();
+		return profile.showEnderChest && shownBySearch(profile.enderChestEntry()) ? VaultProfile.ENDER_ID : null;
+	}
+
+	/**
+	 * Does this vault stay in the gallery? Always, with the search box empty; with a query in it,
+	 * only when something in the vault answers it, directly or from inside a box.
+	 *
+	 * <p>Asked through the id lists and {@link #enderId}, which every layout, hit test and drop goes
+	 * through, so a hidden tile is gone from all of them at once and a click cannot land on a vault
+	 * the player can no longer see.
+	 */
+	private boolean shownBySearch(VaultEntry entry) {
+		if (!SearchMatcher.isActive(query)) {
+			return true;
+		}
+
+		if (!query.equals(hitsQuery)) {
+			hitIds = findHits();
+			hitsQuery = query;
+		}
+
+		return hitIds.contains(entry.id);
+	}
+
+	/** Every vault, the ender chest included, with at least one cell the current query hits. */
+	private Set<Integer> findHits() {
+		VaultProfile profile = ProfileManager.current();
+		Set<Integer> hits = new HashSet<>();
+
+		for (VaultEntry e : profile.entries) {
+			if (hasHit(e)) {
+				hits.add(e.id);
+			}
+		}
+
+		VaultEntry ender = profile.enderChestEntry();
+
+		if (hasHit(ender)) {
+			hits.add(ender.id);
+		}
+
+		return hits;
+	}
+
+	/**
+	 * Would the grid outline anything in this vault? Bounded by the same slot count
+	 * {@link #drawContentsGrid} draws, so a tile is never kept for a match it cannot show. A vault
+	 * nobody has opened has no rows, so it never has a hit and is always hidden by a search.
+	 */
+	private boolean hasHit(VaultEntry entry) {
+		List<ItemStack> contents = ProfileManager.decodedContents(entry);
+		int rows = Math.clamp(entry.rows, 0, TileLayout.GRID_ROWS);
+		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
+
+		for (int i = 0; i < slots; i++) {
+			ItemStack stack = contents.get(i);
+
+			if (!stack.isEmpty() && (matchesQuery(stack) || ContainerSearch.anyMatch(stack, this::matchesQuery))) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -447,7 +532,7 @@ public class GalleryScreen extends Screen {
 		List<Integer> ids = new ArrayList<>();
 
 		for (VaultEntry e : profile.orderedEntries(profile.customSort)) {
-			if (e.bookmarked == bookmarked) {
+			if (e.bookmarked == bookmarked && shownBySearch(e)) {
 				ids.add(e.id);
 			}
 		}
@@ -573,9 +658,14 @@ public class GalleryScreen extends Screen {
 
 		g.enableScissor(0, TITLE_BAR_H, width, height);
 
+		// A search that hides every vault leaves only the "+" tile, which on its own reads as a
+		// gallery that lost its vaults rather than as a search that found nothing.
+		boolean noMatches = SearchMatcher.isActive(query) && favorites.isEmpty() && normals.isEmpty() && enderId() == null;
+
 		try {
 			for (TileLayout.Section s : m.sections(enderId(), favorites, normals, width, scrollY)) {
-				g.text(font, s.label(), s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
+				String label = noMatches ? s.label() + " (no matches)" : s.label();
+				g.text(font, label, s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
 			}
 
 			for (TileLayout.Placed p : m.layout(enderId(), favorites, normals, width, scrollY)) {

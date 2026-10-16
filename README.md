@@ -79,11 +79,12 @@ Type into the search box and every cell that matches is outlined in gold; everyt
 ![Searching the gallery for "diamond"](docs/screenshots/gallery-search.png)
 
 A query matches an item's registry path (`diamond_ore`) or its display name (`Diamond Ore`), case
-insensitively, so both "diamond" and "Ore" find the same cell. Nothing is hidden and no tile is
-removed — the gallery you know stays where it is and the answer is highlighted in place.
+insensitively, so both "diamond" and "Ore" find the same cell.
 
-Vaults nobody has opened are left alone: there is nothing in them to match, and dimming a tile that
-already says NO DATA would only say it twice.
+Vaults with nothing that matches are hidden while the search is running, the ender chest included,
+so only the vaults worth opening are left. Vaults nobody has opened are hidden too, since there is
+nothing in them to match. If no vault matches at all, the heading says "(no matches)". Clearing the
+box brings every vault back.
 
 ### Inside shulker boxes
 

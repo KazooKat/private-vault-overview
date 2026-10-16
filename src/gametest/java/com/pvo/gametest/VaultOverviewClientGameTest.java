@@ -640,7 +640,8 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * The item search: a query highlights the cells holding it and turns the rest down.
+	 * The item search: a query highlights the cells holding it, turns the rest down and hides the
+	 * vaults with no match at all.
 	 *
 	 * <p>The assertion that earns this phase is the negative one. The close keybind's default is
 	 * the grave key, a printable character, so a search box that did not claim it first would find
@@ -675,6 +676,15 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 			return screen instanceof GalleryScreen && screen.getFocused() == null;
 		});
 		assertTrue(cleared, "the first Escape should clear the search and leave the gallery open");
+
+		// A query no vault answers: every tile is hidden, the "+" tile is left and the heading says
+		// why. Elytra because nothing any phase captures holds one.
+		clickAt(context, box.x() + box.w() / 2, box.y() + box.h() / 2);
+		context.getInput().typeChars("elytra");
+		context.waitTicks(2);
+		screenshot(context, "gallery-search-none");
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.waitTicks(2);
 
 		searchInsideAShulkerBox(context);
 
