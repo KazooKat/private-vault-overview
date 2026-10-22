@@ -11,9 +11,13 @@
 			"com.pvo.gametest.PvoTestCommands"
 		],
 		"fabric-client-gametest": [
-			"com.pvo.gametest.VaultOverviewClientGameTest"
+			"com.pvo.gametest.VaultOverviewClientGameTest",
+			"com.pvo.gametest.GalleryBenchmark"
 		]
 	},
+	"mixins": [
+		"pvo-gametest.mixins.json"
+	],
 	"depends": {
 		"private-vault-overview": "*"
 	}

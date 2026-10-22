@@ -338,12 +338,12 @@ profile written by an older build loads with no conversion step.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.3.0.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.5.1.jar`. Java 25 is required.
 
 ## Testing
 
 ```
-gradlew test                # 193 unit tests, no game required
+gradlew test                # 202 unit tests, no game required
 gradlew runClientGameTest   # drives a real client through the whole mod
 ```
 
@@ -361,6 +361,13 @@ go to `build/run/clientGameTest/screenshots`; the set in
 reviewed without running the game.
 
 It is deliberately **not** wired into `gradlew build`, which never opens a window.
+
+The same task also carries a gallery benchmark that does nothing unless `PVO_BENCH` is set.
+`PVO_BENCH=1 gradlew runClientGameTest` seeds 300 vaults and prints `BENCH` lines with the gallery's
+per-frame cost, frame time and GUI draw calls for idle, searching and dragging, then checks every
+search verdict against the old search code. `PVO_BENCH_ONLY` skips the main test, `PVO_BENCH_STEADY`
+skips the one-off timings (save, join, first keystroke) and `PVO_BENCH_SHOTS` saves comparison
+screenshots. The draw-call counter is a mixin in the test mod, so it never reaches the mod jar.
 
 The test registers four throwaway server commands — `/pvtest`, `/pvtestempty`, `/pv <n>` and `/ec` —
 to stand in for a vault plugin. They live in the `gametest` source set, whose output is on the

@@ -47,6 +47,10 @@ public class PvoClient implements ClientModInitializer {
 		CaptureGlue.register(CONTROLLER);
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			// A millisecond a tick of decoding ahead of the gallery, so opening it and searching it
+			// find the vaults already decoded. Does nothing once they all are.
+			ProfileManager.warmDecodeCache(ProfileManager.WARM_BUDGET_NANOS);
+
 			// Drained in a loop, as vanilla does: a press queued while the gate below was shut
 			// must be discarded rather than firing the next time it opens.
 			while (KEY_OPEN.consumeClick()) {

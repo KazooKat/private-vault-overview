@@ -135,6 +135,12 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		// Benchmark iterations only: skips this test so a GalleryBenchmark run takes minutes, not
+		// more. Never set for a real gate run.
+		if (System.getenv("PVO_BENCH_ONLY") != null) {
+			return;
+		}
+
 		TestWorldSave save;
 
 		try (TestSingleplayerContext singleplayer = context.worldBuilder().setUseConsistentSettings(true).create()) {

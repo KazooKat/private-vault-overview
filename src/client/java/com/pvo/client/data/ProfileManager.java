@@ -28,6 +28,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -70,6 +72,22 @@ public final class ProfileManager {
 	 */
 	private static final Map<Integer, List<ItemStack>> DECODE_CACHE = new HashMap<>();
 
+	/**
+	 * How long {@link #warmDecodeCache} may spend in one client tick. A millisecond: under a tenth
+	 * of a 60 fps frame, and at a fraction of a millisecond per vault still enough to have three
+	 * hundred of them decoded within a few seconds of joining.
+	 */
+	public static final long WARM_BUDGET_NANOS = 1_000_000L;
+
+	/**
+	 * Where the warm-up has got to in the current profile's entries; {@code entries.size()} stands
+	 * for the ender chest tile, which is not one of them.
+	 */
+	private static int warmCursor;
+
+	/** True once a warm-up pass has reached the end; reset by anything that empties the cache. */
+	private static boolean warmed;
+
 	/** One thread, so saves land in the order they were asked for. Daemon: it must not keep the game alive. */
 	private static final ExecutorService SAVER = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "pvo-profile-save");
@@ -77,8 +95,21 @@ public final class ProfileManager {
 		return t;
 	});
 
-	/** The most recently queued save, which is the one {@link #flushSaves} waits for. */
+	/** The most recently queued write, which is the one {@link #flushSaves} waits for. */
 	private static Future<?> lastSave = CompletableFuture.completedFuture(null);
+
+	/** A snapshot and where it goes, waiting for the saver thread. */
+	private record PendingSave(Path path, VaultProfile snapshot) {
+	}
+
+	/**
+	 * The newest snapshot not yet taken by a write, or null. A save replaces whatever is here, so
+	 * a run of saves asked for faster than they can be written collapses into the last of them.
+	 */
+	private static final AtomicReference<PendingSave> PENDING = new AtomicReference<>();
+
+	/** True from a write being queued until it takes {@link #PENDING}; see {@link #saveCurrent}. */
+	private static final AtomicBoolean WRITE_QUEUED = new AtomicBoolean();
 
 	private ProfileManager() {
 	}
@@ -100,7 +131,7 @@ public final class ProfileManager {
 	public static void onJoin() {
 		// A rejoin reads the file the leave queued a write of; it has to be there first.
 		flushSaves();
-		DECODE_CACHE.clear();
+		clearDecodeCache();
 
 		Path path;
 		try {
@@ -152,7 +183,7 @@ public final class ProfileManager {
 		flushSaves();
 		current = new VaultProfile();
 		currentPath = null;
-		DECODE_CACHE.clear();
+		clearDecodeCache();
 	}
 
 	/**
@@ -162,8 +193,18 @@ public final class ProfileManager {
 	 * is a few kilobytes <em>per vault</em>, and at three hundred full vaults the JSON is sixteen
 	 * megabytes and takes over a hundred milliseconds to write -- a visible hitch on every star,
 	 * drag and capture. So the profile is copied ({@link VaultProfile#snapshot}, cheap) on this
-	 * thread and serialised and written on {@link #SAVER}. Saves queue in order on that single
-	 * thread, so the last one asked for is the one on disk.
+	 * thread and serialised and written on {@link #SAVER}.
+	 *
+	 * <p>A write that is queued but not yet started is not queued again: the newer snapshot simply
+	 * replaces the one it would have written. Each write is the whole profile, so a burst of stars
+	 * or drops used to queue one full write apiece -- and a quit, which waits for the queue on the
+	 * render thread, waited for all of them. Now there is at most one write running and one
+	 * waiting, and the last save asked for is still the one that ends up on disk.
+	 *
+	 * <p>Why that holds: the write clears {@link #WRITE_QUEUED} <em>before</em> taking
+	 * {@link #PENDING}. A save that lands after the take sees the flag clear and queues a write of
+	 * its own; one that lands before it is the snapshot the take picks up. Either way nothing is
+	 * left in {@link #PENDING} with no write coming for it.
 	 *
 	 * <p>Anything that then reads the file -- a rejoin, a quit -- must {@link #flushSaves} first.
 	 */
@@ -173,18 +214,29 @@ public final class ProfileManager {
 			return;
 		}
 
-		Path path = currentPath;
-		VaultProfile snapshot = current.snapshot();
+		PENDING.set(new PendingSave(currentPath, current.snapshot()));
 
-		lastSave = SAVER.submit(() -> {
-			try {
-				ProfileStore.save(path, snapshot);
-			} catch (UncheckedIOException e) {
-				LOGGER.error("Could not write vault profile {}", path, e);
-				// The toast is a GUI object, and so is the thread it may be made on.
-				Minecraft.getInstance().execute(() -> toast("Could not save profile"));
-			}
-		});
+		if (!WRITE_QUEUED.getAndSet(true)) {
+			lastSave = SAVER.submit(ProfileManager::writePending);
+		}
+	}
+
+	/** Runs on {@link #SAVER}: writes the newest pending snapshot, if a write before this one has not. */
+	private static void writePending() {
+		WRITE_QUEUED.set(false);
+		PendingSave save = PENDING.getAndSet(null);
+
+		if (save == null) {
+			return;
+		}
+
+		try {
+			ProfileStore.save(save.path(), save.snapshot());
+		} catch (UncheckedIOException e) {
+			LOGGER.error("Could not write vault profile {}", save.path(), e);
+			// The toast is a GUI object, and so is the thread it may be made on.
+			Minecraft.getInstance().execute(() -> toast("Could not save profile"));
+		}
 	}
 
 	/**
@@ -212,6 +264,69 @@ public final class ProfileManager {
 	/** Drops the cached decode of one entry; call after its contents are replaced. */
 	public static void invalidateDecodeCache(int entryId) {
 		DECODE_CACHE.remove(entryId);
+		// Walked again from the top so the new contents are decoded before the gallery next
+		// asks. Every other entry is a cache hit, so the second pass costs a map lookup each.
+		restartWarmUp();
+	}
+
+	private static void clearDecodeCache() {
+		DECODE_CACHE.clear();
+		restartWarmUp();
+	}
+
+	private static void restartWarmUp() {
+		warmCursor = 0;
+		warmed = false;
+	}
+
+	/**
+	 * Decodes the current profile's vaults ahead of the gallery asking for them, spending at most
+	 * about {@code budgetNanos} per call. Run once per client tick.
+	 *
+	 * <p>Decoding is the gallery's one-off cost: a stack at a time through the item codecs, for
+	 * every vault it shows. Left until the gallery opens, the first frame decodes everything on
+	 * screen at once, and the first letter typed into the search decodes every vault there is --
+	 * a hitch of tens and then hundreds of milliseconds on a large profile. Spread over the ticks
+	 * after joining it is invisible, and the gallery finds the cache already full.
+	 *
+	 * <p>On the client thread, like every other decode, so nothing about the decoding itself
+	 * changes: the same call fills the same cache with the same stacks.
+	 *
+	 * <p>The budget is checked after each vault, not before, so a call always makes progress, and
+	 * it can overrun by one vault. A pass that reaches the end stops the walk until something
+	 * empties the cache again; a vault whose decode fails was logged by {@link #decodedContents}
+	 * and is not retried by this pass, so it cannot fill the log a tick at a time.
+	 */
+	public static void warmDecodeCache(long budgetNanos) {
+		if (warmed || !ItemCodecs.registriesAvailable()) {
+			return;
+		}
+
+		long deadline = System.nanoTime() + budgetNanos;
+		List<VaultEntry> entries = current.entries;
+
+		while (warmCursor <= entries.size()) {
+			VaultEntry entry = warmCursor < entries.size() ? entries.get(warmCursor) : enderIfAny();
+			warmCursor++;
+
+			// Never-seen vaults return at once; already-decoded ones are a map lookup.
+			decodedContents(entry);
+
+			if (System.nanoTime() >= deadline) {
+				return;
+			}
+		}
+
+		warmed = true;
+	}
+
+	/**
+	 * The ender chest tile if the profile has one, without making one: {@code enderChestEntry}
+	 * would add the key to a profile that never showed the tile. Through that method otherwise,
+	 * because it is what stamps the id the cache is keyed on.
+	 */
+	private static VaultEntry enderIfAny() {
+		return current.enderChest == null ? null : current.enderChestEntry();
 	}
 
 	/**

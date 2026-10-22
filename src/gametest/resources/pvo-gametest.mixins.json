@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "com.pvo.gametest.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"GuiRendererDrawCounter"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

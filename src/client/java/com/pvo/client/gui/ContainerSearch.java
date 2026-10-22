@@ -2,10 +2,12 @@ package com.pvo.client.gui;
 
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.component.ItemContainerContents;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -40,34 +42,53 @@ public final class ContainerSearch {
 	/**
 	 * Does anything packed inside {@code stack} answer the search?
 	 *
-	 * <p>Short-circuits on the first hit and allocates nothing on the way in: this is asked of every
-	 * cell that failed the direct test, on every frame a query is live, so an item that is not a
-	 * container at all must cost one component lookup and no more.
-	 *
 	 * <p>Says nothing about {@code stack} itself -- a shulker box named "shulker box" is not found
 	 * by this method. {@link SearchMatcher#hit} is where the two questions are put in order.
+	 *
+	 * <p>Each item tested is a fresh stack made from what the box stores, as the game's own copy
+	 * stream would hand out. For a caller that asks this of a whole profile, {@link #forEachPacked}
+	 * reads the same items once without making them.
 	 */
 	public static boolean anyMatch(ItemStack stack, Predicate<ItemStack> matcher) {
-		return anyMatch(stack, matcher, MAX_DEPTH);
+		return anyTemplateMatch(contentsOf(stack), inner -> matcher.test(inner.create()), MAX_DEPTH);
 	}
 
-	private static boolean anyMatch(ItemStack stack, Predicate<ItemStack> matcher, int depth) {
-		if (depth <= 0) {
+	/**
+	 * Hands {@code visitor} every item packed inside {@code stack}, as the box stores it, to the
+	 * depth {@link #anyMatch} looks: the same walk, without stopping at a hit.
+	 *
+	 * <p>For a caller that wants to ask the search of a box many times -- once a keystroke, say --
+	 * and would rather read what is in it once. What a box stores are {@code ItemStackTemplate}s,
+	 * and the only stacks it hands out are copies made from them, so testing stacks made one per
+	 * packed item every time it looked: tens of thousands a keystroke for a gallery of storage
+	 * vaults. Templates are values, so a caller can also fold repeats together -- a box of
+	 * twenty-seven cobblestone stacks says one thing to a search, not twenty-seven.
+	 *
+	 * <p>Since this is {@link #anyMatch}'s own walk, what it visits is exactly what that method
+	 * would have tested: an item found from this list is one {@code anyMatch} would have found.
+	 */
+	public static void forEachPacked(ItemStack stack, Consumer<ItemStackTemplate> visitor) {
+		anyTemplateMatch(contentsOf(stack), inner -> {
+			visitor.accept(inner);
+			return false;
+		}, MAX_DEPTH);
+	}
+
+	private static boolean anyTemplateMatch(ItemContainerContents contents, Predicate<ItemStackTemplate> matcher,
+			int depth) {
+		if (depth <= 0 || contents == null) {
 			return false;
 		}
 
-		ItemContainerContents contents = contentsOf(stack);
-
-		if (contents == null) {
-			return false;
+		// Tested before descending, so the common case -- a box of plain items -- never looks a
+		// level further down. Empty slots are not in nonEmptyItems at all.
+		for (ItemStackTemplate inner : contents.nonEmptyItems()) {
+			if (matcher.test(inner) || anyTemplateMatch(contentsOf(inner), matcher, depth - 1)) {
+				return true;
+			}
 		}
 
-		// Tested before descending, so the common case -- a box of plain items -- never builds a
-		// second level of stream at all. Empty slots are skipped by the stream itself rather than
-		// by a guard in here: an empty box is mostly empty slots, and each one skipped is a stack
-		// copy not made.
-		return contents.nonEmptyItemCopyStream()
-				.anyMatch(inner -> matcher.test(inner) || anyMatch(inner, matcher, depth - 1));
+		return false;
 	}
 
 	/**
@@ -153,7 +174,8 @@ public final class ContainerSearch {
 
 			// A box inside the box is marked for what is in it: the preview shows one level, so a
 			// nested container is the only handle the player has on a match below it.
-			boolean matched = matcher.test(inner) || anyMatch(inner, matcher, MAX_DEPTH - 1);
+			boolean matched = matcher.test(inner)
+					|| anyTemplateMatch(contentsOf(inner), template -> matcher.test(template.create()), MAX_DEPTH - 1);
 
 			// Written straight onto inner: the slot stream already handed us a copy, and the stored
 			// template it was copied from is untouched by anything done to it here.
@@ -181,7 +203,15 @@ public final class ContainerSearch {
 	 * not a container worth walking into, and every caller would have to spell out the same check.
 	 */
 	private static ItemContainerContents contentsOf(ItemStack stack) {
-		ItemContainerContents contents = stack.get(DataComponents.CONTAINER);
+		return nonEmpty(stack.get(DataComponents.CONTAINER));
+	}
+
+	/** {@link #contentsOf(ItemStack)} for a packed entry, read the same way: its patch over its item's defaults. */
+	private static ItemContainerContents contentsOf(ItemStackTemplate template) {
+		return nonEmpty(template.get(DataComponents.CONTAINER));
+	}
+
+	private static ItemContainerContents nonEmpty(ItemContainerContents contents) {
 		return contents == null || contents == ItemContainerContents.EMPTY ? null : contents;
 	}
 }

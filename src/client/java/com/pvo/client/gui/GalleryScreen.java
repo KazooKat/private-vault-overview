@@ -22,6 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 
 import org.joml.Matrix3x2fStack;
@@ -30,7 +31,10 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -201,8 +205,8 @@ public class GalleryScreen extends Screen {
 	 * Item registry paths, memoised on the item itself. Items are registry singletons, so this is
 	 * bounded by the number of distinct items the player's vaults hold between them.
 	 *
-	 * <p>Worth caching where the icons' string key is not: this is asked once per filled cell per
-	 * frame while a search is running, and a full gallery is a few hundred cells.
+	 * <p>Worth caching where the icons' string key is not: this is asked once per stack per query,
+	 * shulker box contents included, and a new query asks it of every stack in every vault.
 	 */
 	private final Map<Item, String> idPathCache = new HashMap<>();
 
@@ -232,6 +236,34 @@ public class GalleryScreen extends Screen {
 	 */
 	private Set<Integer> hitIds = Set.of();
 	private String hitsQuery = "";
+
+	/**
+	 * What {@link #hitsQuery} says about each cell it has been asked about, keyed on the stack
+	 * itself. Without this every filled cell on screen was matched again on every frame, and every
+	 * cell that missed walked its shulker box through a fresh copy of each stack inside: a window
+	 * of storage vaults is a few thousand cells and tens of thousands of copies a frame.
+	 *
+	 * <p>By identity, not by equality: the stacks are the decode cache's own and stay the same
+	 * objects for the life of the screen -- see {@link #hitIds} for why contents cannot change
+	 * under it -- and two equal stacks in different slots would get the same answer anyway.
+	 * Cleared whenever the query changes; see {@link #syncSearch}.
+	 */
+	private final Map<ItemStack, SearchMatcher.Hit> cellHits = new IdentityHashMap<>();
+
+	/**
+	 * What the search can find each cell by, which unlike {@link #cellHits} does not depend on the
+	 * query and so is built once per cell for the life of the screen. A query that matches nothing
+	 * walks every stack the profile holds, packed contents included, and without this each
+	 * keystroke resolved every one of those names through the language file again and walked
+	 * every box item by item. By identity, for the same reason as {@link #cellHits}.
+	 */
+	private final Map<ItemStack, CellText> cellTexts = new IdentityHashMap<>();
+
+	/**
+	 * The text of each distinct packed item, by value: boxes store value records, and a profile's
+	 * boxes hold the same few hundred kinds of thing many times over.
+	 */
+	private final Map<ItemStackTemplate, SearchText> packedTexts = new HashMap<>();
 
 	/** False when the bar was too narrow to hold the heading and a usable search box both. */
 	private boolean titleFits = true;
@@ -458,12 +490,97 @@ public class GalleryScreen extends Screen {
 			return true;
 		}
 
-		if (!query.equals(hitsQuery)) {
-			hitIds = findHits();
-			hitsQuery = query;
+		syncSearch();
+		return hitIds.contains(entry.id);
+	}
+
+	/**
+	 * Brings {@link #hitIds} and {@link #cellHits} up to date with the query, doing nothing when
+	 * they already are.
+	 *
+	 * <p>The cell cache is emptied and {@link #hitsQuery} moved on <em>before</em> the hits are
+	 * worked out, because working them out goes through {@link #cellHit}, which calls back in
+	 * here: by then the query is current and the call returns at once.
+	 */
+	private void syncSearch() {
+		if (query.equals(hitsQuery)) {
+			return;
 		}
 
-		return hitIds.contains(entry.id);
+		hitsQuery = query;
+		cellHits.clear();
+		hitIds = SearchMatcher.isActive(query) ? findHits() : Set.of();
+	}
+
+	/**
+	 * How the current query marks one non-empty cell, from {@link #cellHits} after the first ask.
+	 * The tests themselves are the ones {@link SearchMatcher#hit} has always put in order.
+	 */
+	private SearchMatcher.Hit cellHit(ItemStack stack) {
+		syncSearch();
+		return cellHits.computeIfAbsent(stack, s -> {
+			CellText text = cellText(s);
+			return SearchMatcher.hit(query, () -> text.self().matches(query), () -> text.anyPackedMatches(query));
+		});
+	}
+
+	/** The two strings {@link SearchMatcher#matches} reads an item by, the name already lowercased. */
+	private record SearchText(String idPath, String name) {
+		boolean matches(String query) {
+			return SearchMatcher.matches(query, idPath, name);
+		}
+	}
+
+	/**
+	 * A cell's item and everything packed inside it, as the search reads them. {@code packed} is
+	 * what {@link ContainerSearch#forEachPacked} visits, repeats folded together; a cell that is
+	 * not a container has none.
+	 */
+	private record CellText(SearchText self, List<SearchText> packed) {
+		/** {@link ContainerSearch#anyMatch}'s answer, from the strings instead of from the stacks. */
+		boolean anyPackedMatches(String query) {
+			for (SearchText inner : packed) {
+				if (inner.matches(query)) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+	}
+
+	/**
+	 * A cell's {@link CellText}, from {@link #cellTexts}. Only for the decode cache's own stacks,
+	 * which {@link #cellHit} is the one caller with: a fresh copy each frame would add an entry
+	 * each frame.
+	 */
+	private CellText cellText(ItemStack stack) {
+		return cellTexts.computeIfAbsent(stack, s -> {
+			Set<SearchText> packed = new LinkedHashSet<>();
+			ContainerSearch.forEachPacked(s, inner -> packed.add(packedText(inner)));
+
+			SearchText self = new SearchText(idPath(s.getItem()), searchText(s.getHoverName().getString()));
+			return new CellText(self, packed.isEmpty() ? List.of() : List.copyOf(packed));
+		});
+	}
+
+	/**
+	 * A packed item's text. The name is that of a stack made from the template, which is exactly
+	 * the stack {@link ContainerSearch#anyMatch} would have tested; it is made once per distinct
+	 * template and never again.
+	 */
+	private SearchText packedText(ItemStackTemplate packed) {
+		return packedTexts.computeIfAbsent(packed, t ->
+				new SearchText(idPath(t.item().value()), searchText(t.create().getHoverName().getString())));
+	}
+
+	/**
+	 * Lowercased once here so the matcher's own lowercasing, run on every test, finds nothing left
+	 * to change and hands the same string back instead of a new one. Lowercasing twice is
+	 * lowercasing once, so the answer is unchanged.
+	 */
+	private static String searchText(String name) {
+		return name.toLowerCase(Locale.ROOT);
 	}
 
 	/** Every vault, the ender chest included, with at least one cell the current query hits. */
@@ -488,7 +605,7 @@ public class GalleryScreen extends Screen {
 
 	/**
 	 * Would the grid outline anything in this vault? Bounded by the same slot count
-	 * {@link #drawContentsGrid} draws, so a tile is never kept for a match it cannot show. A vault
+	 * {@link #forEachFilledCell} visits, so a tile is never kept for a match it cannot show. A vault
 	 * nobody has opened has no rows, so it never has a hit and is always hidden by a search.
 	 */
 	private boolean hasHit(VaultEntry entry) {
@@ -499,7 +616,15 @@ public class GalleryScreen extends Screen {
 		for (int i = 0; i < slots; i++) {
 			ItemStack stack = contents.get(i);
 
-			if (!stack.isEmpty() && (matchesQuery(stack) || ContainerSearch.anyMatch(stack, this::matchesQuery))) {
+			if (stack.isEmpty()) {
+				continue;
+			}
+
+			// The same verdicts the grid draws from, so working out what to hide fills the cache
+			// the first frame of the new query then reads.
+			SearchMatcher.Hit hit = cellHit(stack);
+
+			if (hit == SearchMatcher.Hit.DIRECT || hit == SearchMatcher.Hit.INSIDE) {
 				return true;
 			}
 		}
@@ -668,6 +793,9 @@ public class GalleryScreen extends Screen {
 				g.text(font, label, s.x(), s.y() + TITLE_BAR_H + 5, COL_SECTION);
 			}
 
+			// Every tile on screen this frame, resolved once and then drawn by each pass below.
+			List<OnScreen> tiles = new ArrayList<>();
+
 			for (TileLayout.Placed p : m.layout(enderId(), favorites, normals, width, scrollY)) {
 				TileLayout.Rect r = onScreen(p.rect());
 
@@ -679,7 +807,7 @@ public class GalleryScreen extends Screen {
 				boolean hovered = mouseY >= TITLE_BAR_H && r.contains(mouseX, mouseY);
 
 				if (p.entryId() == TileLayout.PLUS_ID) {
-					drawPlusTile(g, r, hovered);
+					tiles.add(new OnScreen(r, null, hovered, List.of()));
 					continue;
 				}
 
@@ -691,10 +819,48 @@ public class GalleryScreen extends Screen {
 					continue;
 				}
 
-				ItemStack cellStack = drawVaultTile(g, m, r, entry, hovered, mouseX, mouseY, opts);
+				List<ItemStack> contents = isUnseen(entry) ? List.of() : ProfileManager.decodedContents(entry);
+				tiles.add(new OnScreen(r, entry, hovered, contents));
 
-				if (!cellStack.isEmpty()) {
-					hoveredStack = cellStack;
+				if (hovered) {
+					hoveredStack = stackUnderCursor(m, r, entry, contents, mouseX, mouseY);
+				}
+			}
+
+			// The tiles are drawn a layer at a time -- every tile's body, then every tile's
+			// sprites, then all the text, then the search's marks -- with a stratum per tile per
+			// layer. Both halves of that are about what vanilla does with what it is handed:
+			//
+			// A stratum per tile, because every quad, sprite and string is placed by GuiRenderState
+			// scanning down through everything already in the current stratum for something it
+			// overlaps, and tiles overlap nothing of each other's. In one shared stratum each cell
+			// scanned every cell of every tile before it, and a window of forty tiles spent nine
+			// tenths of its frame in that scan. The scan never leaves its stratum.
+			//
+			// A layer at a time, because GuiRenderer merges each element into the draw call before it
+			// when the two share a pipeline, a texture and a scissor, across strata as readily as
+			// within one. Tile by tile, every tile switched between flat quads, the item atlas and
+			// the font a few times over, and forty tiles came to well over two hundred draw calls a
+			// frame; layer by layer, each layer is one run of the same kind of thing.
+			//
+			// Nothing ends up over anything it was not over before. Tiles do not overlap, and within
+			// one the layers are the order it was always drawn in: grid under the enchant tint under
+			// the sprite under its count under the search's mark, and the watermark over the cells.
+			boolean searching = SearchMatcher.isActive(query);
+
+			for (Pass pass : Pass.values()) {
+				if (pass == Pass.OVERLAY && !searching) {
+					continue;
+				}
+
+				for (OnScreen tile : tiles) {
+					g.nextStratum();
+
+					if (tile.entry() == null) {
+						drawPlusTile(g, tile.r(), tile.hovered(), pass);
+					} else {
+						drawVaultTile(g, m, tile, pass, opts);
+					}
 				}
 			}
 
@@ -711,6 +877,10 @@ public class GalleryScreen extends Screen {
 		// Last, and outside the scissor: the carried tile follows the cursor everywhere, including
 		// over the title bar, and nothing may be drawn on top of it.
 		if (dragged != null) {
+			// Its own stratum, above every tile's, rather than the last tile's: the ghost
+			// overlaps whatever it is carried over, and this way it is drawn over all of them
+			// without the placement scan having to find that out.
+			g.nextStratum();
 			drawGhost(g, m, dragged);
 		} else if (!hoveredStack.isEmpty()) {
 			// Suppressed mid-drag: a tooltip about whatever the ghost happens to be passing over
@@ -858,48 +1028,108 @@ public class GalleryScreen extends Screen {
 	}
 
 	/**
-	 * Draws one vault tile.
-	 *
-	 * @param opts the frame's drawing choices, decided once for the frame
-	 * @return the stack under the cursor, or {@link ItemStack#EMPTY} if the cursor is elsewhere
+	 * The layers a frame's tiles are drawn in, bottom to top; see {@link #extractRenderState} for
+	 * why a layer at a time rather than a tile at a time.
 	 */
-	private ItemStack drawVaultTile(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r, VaultEntry entry,
-			boolean hovered, int mouseX, int mouseY, FrameOptions opts) {
+	private enum Pass {
+		/** Flat quads: each tile's frame and body, its grid, and the marks on its cells. */
+		BODY,
+
+		/** Item sprites: each tile's icon and the items in its grid. */
+		SPRITES,
+
+		/** Every string: names, stars, pencils, stack counts and the unseen watermark. */
+		TEXT,
+
+		/** The search's outlines and dimming, over the items and their counts. Only while searching. */
+		OVERLAY
+	}
+
+	/**
+	 * One tile on screen this frame.
+	 *
+	 * @param entry    the vault, or null for the "+" tile
+	 * @param contents the vault's decoded contents, fetched once for every pass; empty for a vault
+	 *                 nobody has opened and for the "+" tile
+	 */
+	private record OnScreen(TileLayout.Rect r, VaultEntry entry, boolean hovered, List<ItemStack> contents) {
+	}
+
+	/** Draws one layer of one vault tile. */
+	private void drawVaultTile(GuiGraphicsExtractor g, TileLayout.Metrics m, OnScreen tile, Pass pass,
+			FrameOptions opts) {
+		TileLayout.Rect r = tile.r();
+		VaultEntry entry = tile.entry();
 		boolean unseen = isUnseen(entry);
-		int background = tileBackground(unseen, hovered);
 
-		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), background);
-		g.outline(r.x(), r.y(), r.w(), r.h(), tileBorder(entry, hovered));
+		switch (pass) {
+			case BODY -> {
+				int background = tileBackground(unseen, tile.hovered());
 
-		g.item(iconFor(entry), r.x() + 8, r.y() + 2);
+				// The frame and the body in two quads rather than five: the border colour over the
+				// whole tile, then the background over all of it but the outermost pixel. Vanilla's
+				// outline is that same one-pixel ring drawn as four strips, and both colours are
+				// opaque, so the pixels are the ones a filled body and an outline over it leave.
+				g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), tileBorder(entry, tile.hovered()));
+				g.fill(r.x() + 1, r.y() + 1, r.x() + r.w() - 1, r.y() + r.h() - 1, background);
 
-		// Truncated to stop short of the star and pencil, both of which sit further right.
-		String name = entry.displayName == null ? "" : entry.displayName;
-		int nameColor = entry.colorArgb == 0 ? COL_NAME : opaque(entry.colorArgb);
-		g.text(font, font.plainSubstrByWidth(name, nameWidth(m)), r.x() + 28, r.y() + 6, nameColor);
+				int gridX = r.x() + TileLayout.GRID_X;
+				int gridY = r.y() + TileLayout.GRID_Y;
 
-		// One star, not two. The badge marking a vault as bookmarked is the same glyph as the
-		// button that toggles it, so they are the same star: always drawn gold when bookmarked,
-		// and drawn grey on hover when not, as the invitation to bookmark it.
-		//
-		// The pinned tile has none. Bookmarking it would answer a question nobody asked: it is
-		// already at the top of the gallery in a section of its own, and the star's only effect is
-		// to move a tile into a section this one is not in. mouseClicked skips the zone to match.
-		if (!isEnder(entry) && (entry.bookmarked || hovered)) {
-			TileLayout.Rect star = starZone(r);
-			g.text(font, "★", star.x() + 2, star.y() + 2, entry.bookmarked ? COL_STAR : COL_STAR_OFF);
+				if (unseen) {
+					drawCells(g, gridX, gridY, m.cell(), TileLayout.GRID_ROWS, 1, COL_UNSEEN_CELL, background,
+							opts.flatGrid());
+				} else {
+					drawCells(g, gridX, gridY, m.cell(), gridRows(entry), 0, COL_SLOT, background, opts.flatGrid());
+					drawCellMarks(g, m, tile, opts);
+				}
+			}
+
+			case SPRITES -> {
+				g.item(iconFor(entry), r.x() + 8, r.y() + 2);
+
+				if (!unseen && (opts.spritesEverywhere() || tile.hovered())) {
+					drawSprites(g, m, tile);
+				}
+			}
+
+			case TEXT -> {
+				// Truncated to stop short of the star and pencil, both of which sit further right.
+				String name = entry.displayName == null ? "" : entry.displayName;
+				int nameColor = entry.colorArgb == 0 ? COL_NAME : opaque(entry.colorArgb);
+				g.text(font, font.plainSubstrByWidth(name, nameWidth(m)), r.x() + 28, r.y() + 6, nameColor);
+
+				// One star, not two. The badge marking a vault as bookmarked is the same glyph as
+				// the button that toggles it, so they are the same star: always drawn gold when
+				// bookmarked, and drawn grey on hover when not, as the invitation to bookmark it.
+				//
+				// The pinned tile has none. Bookmarking it would answer a question nobody asked: it
+				// is already at the top of the gallery in a section of its own, and the star's only
+				// effect is to move a tile into a section this one is not in. mouseClicked skips the
+				// zone to match.
+				if (!isEnder(entry) && (entry.bookmarked || tile.hovered())) {
+					TileLayout.Rect star = starZone(r);
+					g.text(font, "★", star.x() + 2, star.y() + 2, entry.bookmarked ? COL_STAR : COL_STAR_OFF);
+				}
+
+				if (unseen) {
+					drawWatermark(g, m, r);
+				} else if (opts.showCounts()) {
+					drawCounts(g, m, tile);
+				}
+
+				if (tile.hovered()) {
+					TileLayout.Rect zone = editZone(r);
+					g.text(font, "✎", zone.x() + 3, zone.y() + 2, COL_PENCIL);
+				}
+			}
+
+			case OVERLAY -> {
+				if (!unseen) {
+					drawSearchMarks(g, m, tile);
+				}
+			}
 		}
-
-		ItemStack hoveredStack = unseen
-				? drawUnseenGrid(g, m, r, background, opts)
-				: drawContentsGrid(g, m, r, entry, hovered, mouseX, mouseY, background, opts);
-
-		if (hovered) {
-			TileLayout.Rect zone = editZone(r);
-			g.text(font, "✎", zone.x() + 3, zone.y() + 2, COL_PENCIL);
-		}
-
-		return hoveredStack;
 	}
 
 	/**
@@ -955,49 +1185,54 @@ public class GalleryScreen extends Screen {
 		return 0xFF000000 | argb;
 	}
 
+	/** Rows of a seen vault's grid: as captured, but never more than the tile has room for. */
+	private static int gridRows(VaultEntry entry) {
+		return Math.clamp(entry.rows, 0, TileLayout.GRID_ROWS);
+	}
+
+	/** What a pass does with one filled cell of a seen vault's grid. */
+	@FunctionalInterface
+	private interface CellAction {
+		void at(ItemStack stack, int cx, int cy);
+	}
+
 	/**
-	 * The mini grid of a vault that has been seen. Returns the stack under the cursor, or empty
-	 * when {@code tileHovered} is false -- a cell can only be under the cursor if its tile is,
-	 * which also keeps a cell scrolled up behind the title bar from raising a tooltip for
-	 * something the player cannot see.
+	 * Every filled cell of a seen vault's grid, in slot order, at its on-screen position.
+	 *
+	 * <p>Laid out by rows, but stopped at the stored length: a 5-slot hopper is one row with five
+	 * entries, so rows * 9 would read past the end of what was captured. Empty cells are skipped:
+	 * every pass leaves them as the grid drew them.
 	 */
-	private ItemStack drawContentsGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r,
-			VaultEntry entry, boolean tileHovered, int mouseX, int mouseY, int background, FrameOptions opts) {
-		// Decoding is cached but the wrapper is not, so this runs once per tile per frame.
-		List<ItemStack> contents = ProfileManager.decodedContents(entry);
-
-		int rows = Math.clamp(entry.rows, 0, TileLayout.GRID_ROWS);
+	private static void forEachFilledCell(TileLayout.Metrics m, OnScreen tile, CellAction action) {
+		List<ItemStack> contents = tile.contents();
 		int cell = m.cell();
-		int gridX = r.x() + TileLayout.GRID_X;
-		int gridY = r.y() + TileLayout.GRID_Y;
-
-		drawCells(g, gridX, gridY, cell, rows, 0, COL_SLOT, background, opts.flatGrid());
-
-		ItemStack hoveredStack = ItemStack.EMPTY;
-		Matrix3x2fStack pose = g.pose();
-
-		// Hoisted: the query cannot change partway through a frame, and the cost of every cell
-		// below is gated on it.
-		boolean searching = SearchMatcher.isActive(query);
-
-		// The hovered tile always gets its sprites: that is the one the player is looking at,
-		// and the one whose tooltip names what the cursor is on.
-		boolean sprites = opts.spritesEverywhere() || tileHovered;
-
-		// Laid out by rows, but stopped at the stored length: a 5-slot hopper is one row with
-		// five entries, so rows * 9 would read past the end of what was captured.
-		int slots = Math.min(rows * TileLayout.GRID_COLS, contents.size());
+		int gridX = tile.r().x() + TileLayout.GRID_X;
+		int gridY = tile.r().y() + TileLayout.GRID_Y;
+		int slots = Math.min(gridRows(tile.entry()) * TileLayout.GRID_COLS, contents.size());
 
 		for (int i = 0; i < slots; i++) {
 			ItemStack stack = contents.get(i);
 
-			if (stack.isEmpty()) {
-				continue;
+			if (!stack.isEmpty()) {
+				action.at(stack, gridX + (i % TileLayout.GRID_COLS) * cell, gridY + (i / TileLayout.GRID_COLS) * cell);
 			}
+		}
+	}
 
-			int cx = gridX + (i % TileLayout.GRID_COLS) * cell;
-			int cy = gridY + (i / TileLayout.GRID_COLS) * cell;
+	/**
+	 * The body pass's marks on filled cells, over the grid and under any sprite: the enchanted
+	 * tint, and the plain marker standing in for a sprite the frame is not drawing.
+	 */
+	private void drawCellMarks(GuiGraphicsExtractor g, TileLayout.Metrics m, OnScreen tile, FrameOptions opts) {
+		boolean sprites = opts.spritesEverywhere() || tile.hovered();
 
+		if (!opts.enchantMarker() && sprites) {
+			return;
+		}
+
+		int cell = m.cell();
+
+		forEachFilledCell(m, tile, (stack, cx, cy) -> {
 			// The stand-in for the glint the decode cache switched off: the slot itself, in a
 			// colour. Under the sprite, so it costs one quad and hides nothing. isEnchanted, not
 			// hasFoil -- the latter is exactly what the cache turned off.
@@ -1005,61 +1240,97 @@ public class GalleryScreen extends Screen {
 				g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SLOT_ENCHANTED);
 			}
 
-			if (sprites) {
-				// Translate first, then scale: the item's x/y are transformed by the pose, so
-				// passing screen coordinates in would land the sprite at that multiple of them.
-				pose.pushMatrix();
-				pose.translate(cx, cy);
-				// The sprite fills its cell whatever size the cell is, so a larger setting really
-				// does draw larger items rather than the same 12px item in more empty space.
-				pose.scale(cell / ITEM_PX, cell / ITEM_PX);
-				// No itemDecorations: vanilla's decoration layer draws the count at full size,
-				// which is unreadable over a cell this small. drawCount below is the half-scale
-				// replacement, and the hover tooltip carries the number regardless.
-				g.item(stack, 0, 0);
-				pose.popMatrix();
-			} else {
-				// A filled cell with no sprite: a lighter square, inset so the slot still reads
-				// as a slot. Says "something is here" for the cost of one flat quad.
+			// A filled cell with no sprite: a lighter square, inset so the slot still reads as a
+			// slot. Says "something is here" for the cost of one flat quad. The hovered tile always
+			// gets its sprites: that is the one the player is looking at, and the one whose tooltip
+			// names what the cursor is on.
+			if (!sprites) {
 				g.fill(cx + 2, cy + 2, cx + cell - 3, cy + cell - 3, COL_SLOT_FILLED);
 			}
+		});
+	}
 
-			// After the item, so the digits land on top of the sprite rather than under it. A
-			// single item says nothing worth the pixels, so only real stacks are labelled.
-			if (opts.showCounts() && stack.getCount() > 1) {
-				drawCount(g, cell, cx, cy, stack.getCount());
+	/** Every filled cell's item sprite, shrunk to the cell. */
+	private void drawSprites(GuiGraphicsExtractor g, TileLayout.Metrics m, OnScreen tile) {
+		Matrix3x2fStack pose = g.pose();
+		float scale = m.cell() / ITEM_PX;
+
+		forEachFilledCell(m, tile, (stack, cx, cy) -> {
+			// Translate first, then scale: the item's x/y are transformed by the pose, so passing
+			// screen coordinates in would land the sprite at that multiple of them. The sprite fills
+			// its cell whatever size the cell is, so a larger setting really does draw larger items
+			// rather than the same 12px item in more empty space.
+			pose.pushMatrix();
+			pose.translate(cx, cy);
+			pose.scale(scale, scale);
+			// No itemDecorations: vanilla's decoration layer draws the count at full size, which is
+			// unreadable over a cell this small. drawCounts is the half-scale replacement, and the
+			// hover tooltip carries the number regardless.
+			g.item(stack, 0, 0);
+			pose.popMatrix();
+		});
+	}
+
+	/** Stack sizes, over the sprites. A single item says nothing worth the pixels, so only real stacks. */
+	private void drawCounts(GuiGraphicsExtractor g, TileLayout.Metrics m, OnScreen tile) {
+		forEachFilledCell(m, tile, (stack, cx, cy) -> {
+			if (stack.getCount() > 1) {
+				drawCount(g, m.cell(), cx, cy, stack.getCount());
 			}
+		});
+	}
 
-			// Last of all, so a hit's outline is not covered by its own item and a miss dims the
-			// count along with the sprite -- a bright number over a greyed-out cell would read as
-			// the one thing on the tile still asking to be looked at.
-			//
-			// Empty cells are left alone on purpose: they hold nothing to match, and COL_SLOT is
-			// already near-black, so dimming one would be a change nobody could see.
-			//
-			// The walk into a shulker box is behind the lazy supplier and behind the outer gate
-			// both: it costs one component lookup for an item that is not a container, and nothing
-			// whatsoever while the search box is empty.
-			if (searching) {
-				SearchMatcher.Hit hit = SearchMatcher.hit(query,
-						() -> matchesQuery(stack),
-						() -> ContainerSearch.anyMatch(stack, this::matchesQuery));
+	/**
+	 * The search's verdict on every filled cell, last of all: a hit's outline is not covered by its
+	 * own item, and a miss dims the count along with the sprite -- a bright number over a greyed-out
+	 * cell would read as the one thing on the tile still asking to be looked at.
+	 *
+	 * <p>Empty cells are left alone on purpose: they hold nothing to match, and COL_SLOT is already
+	 * near-black, so dimming one would be a change nobody could see. Each verdict is answered once
+	 * per cell per query and remembered (see cellHits), so this costs a map lookup a cell.
+	 */
+	private void drawSearchMarks(GuiGraphicsExtractor g, TileLayout.Metrics m, OnScreen tile) {
+		int cell = m.cell();
 
-				if (hit == SearchMatcher.Hit.DIRECT) {
-					g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT);
-				} else if (hit == SearchMatcher.Hit.INSIDE) {
-					g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT_INSIDE);
-				} else if (hit == SearchMatcher.Hit.MISS) {
-					g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SEARCH_MISS);
-				}
+		forEachFilledCell(m, tile, (stack, cx, cy) -> {
+			SearchMatcher.Hit hit = cellHit(stack);
+
+			if (hit == SearchMatcher.Hit.DIRECT) {
+				g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT);
+			} else if (hit == SearchMatcher.Hit.INSIDE) {
+				g.outline(cx, cy, cell - 1, cell - 1, COL_SEARCH_HIT_INSIDE);
+			} else if (hit == SearchMatcher.Hit.MISS) {
+				g.fill(cx, cy, cx + cell - 1, cy + cell - 1, COL_SEARCH_MISS);
 			}
+		});
+	}
 
-			if (tileHovered && new TileLayout.Rect(cx, cy, cell, cell).contains(mouseX, mouseY)) {
-				hoveredStack = stack;
-			}
+	/**
+	 * The stack in the cell under the cursor, or empty when that cell is empty or the cursor is not
+	 * over the grid at all. Asked only of the hovered tile, which also keeps a cell scrolled up
+	 * behind the title bar from raising a tooltip for something the player cannot see.
+	 *
+	 * <p>Worked out from the position rather than by testing every cell: the cells are a regular
+	 * grid of half-open squares, so the one containing the cursor is a division away.
+	 */
+	private static ItemStack stackUnderCursor(TileLayout.Metrics m, TileLayout.Rect r, VaultEntry entry,
+			List<ItemStack> contents, int mouseX, int mouseY) {
+		int dx = mouseX - (r.x() + TileLayout.GRID_X);
+		int dy = mouseY - (r.y() + TileLayout.GRID_Y);
+
+		if (dx < 0 || dy < 0) {
+			return ItemStack.EMPTY;
 		}
 
-		return hoveredStack;
+		int col = dx / m.cell();
+		int row = dy / m.cell();
+
+		if (col >= TileLayout.GRID_COLS || row >= gridRows(entry)) {
+			return ItemStack.EMPTY;
+		}
+
+		int i = row * TileLayout.GRID_COLS + col;
+		return i < contents.size() ? contents.get(i) : ItemStack.EMPTY;
 	}
 
 	/**
@@ -1123,31 +1394,40 @@ public class GalleryScreen extends Screen {
 		}
 	}
 
-	/** Empty cells and a diagonal watermark for a vault nobody has opened yet. */
-	private ItemStack drawUnseenGrid(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r, int background,
-			FrameOptions opts) {
-		int cell = m.cell();
-		int gridX = r.x() + TileLayout.GRID_X;
+	/** The diagonal watermark across a vault nobody has opened yet, over its empty cells. */
+	private void drawWatermark(GuiGraphicsExtractor g, TileLayout.Metrics m, TileLayout.Rect r) {
 		int gridY = r.y() + TileLayout.GRID_Y;
-
-		drawCells(g, gridX, gridY, cell, TileLayout.GRID_ROWS, 1, COL_UNSEEN_CELL, background, opts.flatGrid());
 
 		Matrix3x2fStack pose = g.pose();
 		pose.pushMatrix();
-		pose.translate(r.x() + r.w() / 2f, gridY + TileLayout.GRID_ROWS * cell / 2f);
+		pose.translate(r.x() + r.w() / 2f, gridY + TileLayout.GRID_ROWS * m.cell() / 2f);
 		// Radians. The degree-taking PoseStack idioms are gone in 26.2.
 		pose.rotate((float) Math.toRadians(-20));
 		g.text(font, WATERMARK, -font.width(WATERMARK) / 2, -4, COL_WATERMARK);
 		pose.popMatrix();
-
-		return ItemStack.EMPTY;
 	}
 
-	/** The "add a vault" tile: corner ticks and an oversized plus. */
-	private void drawPlusTile(GuiGraphicsExtractor g, TileLayout.Rect r, boolean hovered) {
+	/** One layer of the "add a vault" tile: corner ticks in the body, an oversized plus in the text. */
+	private void drawPlusTile(GuiGraphicsExtractor g, TileLayout.Rect r, boolean hovered, Pass pass) {
+		int border = hovered ? COL_TILE_BORDER_HOVER : COL_PLUS;
+
+		if (pass == Pass.TEXT) {
+			Matrix3x2fStack pose = g.pose();
+			pose.pushMatrix();
+			pose.translate(r.x() + r.w() / 2f, r.y() + r.h() / 2f);
+			pose.scale(2.0f, 2.0f);
+			// Offsets are pre-scale, so halving them here centres the doubled glyph on the origin.
+			g.text(font, "+", -font.width("+") / 2, -font.lineHeight / 2, border);
+			pose.popMatrix();
+			return;
+		}
+
+		if (pass != Pass.BODY) {
+			return;
+		}
+
 		g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), hovered ? COL_TILE_BG_HOVER : COL_TILE_BG);
 
-		int border = hovered ? COL_TILE_BORDER_HOVER : COL_PLUS;
 		int tick = 14;
 
 		// Corner ticks rather than a solid outline, so it reads as a placeholder, not a vault.
@@ -1159,14 +1439,6 @@ public class GalleryScreen extends Screen {
 		g.fill(r.x(), r.y() + r.h() - tick, r.x() + 1, r.y() + r.h(), border);
 		g.fill(r.x() + r.w() - tick, r.y() + r.h() - 1, r.x() + r.w(), r.y() + r.h(), border);
 		g.fill(r.x() + r.w() - 1, r.y() + r.h() - tick, r.x() + r.w(), r.y() + r.h(), border);
-
-		Matrix3x2fStack pose = g.pose();
-		pose.pushMatrix();
-		pose.translate(r.x() + r.w() / 2f, r.y() + r.h() / 2f);
-		pose.scale(2.0f, 2.0f);
-		// Offsets are pre-scale, so halving them here centres the doubled glyph on the origin.
-		g.text(font, "+", -font.width("+") / 2, -font.lineHeight / 2, border);
-		pose.popMatrix();
 	}
 
 	/**
