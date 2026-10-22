@@ -3,7 +3,8 @@
 	"package": "com.pvo.gametest.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"GuiRendererDrawCounter"
+		"GuiRendererDrawCounter",
+		"ItemCodecsDecodeFault"
 	],
 	"injectors": {
 		"defaultRequire": 1

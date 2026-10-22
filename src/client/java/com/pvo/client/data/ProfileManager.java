@@ -294,8 +294,8 @@ public final class ProfileManager {
 	 *
 	 * <p>The budget is checked after each vault, not before, so a call always makes progress, and
 	 * it can overrun by one vault. A pass that reaches the end stops the walk until something
-	 * empties the cache again; a vault whose decode fails was logged by {@link #decodedContents}
-	 * and is not retried by this pass, so it cannot fill the log a tick at a time.
+	 * empties the cache again; a vault whose decode fails is logged once by
+	 * {@link #decodedContents} and cached as empty, so it cannot fill the log a tick at a time.
 	 */
 	public static void warmDecodeCache(long budgetNanos) {
 		if (warmed || !ItemCodecs.registriesAvailable()) {
@@ -333,8 +333,9 @@ public final class ProfileManager {
 	 * The stored contents of {@code entry} as live stacks, decoded once and cached.
 	 *
 	 * @return one stack per captured slot, in slot order, or an empty list when the vault has
-	 *         never been seen or no level is loaded to decode against. Never null, and not
-	 *         modifiable -- the list backs the cache.
+	 *         never been seen, no level is loaded to decode against, or its stored contents could
+	 *         not be decoded (logged once). Never null, and not modifiable -- the list backs
+	 *         the cache.
 	 */
 	public static List<ItemStack> decodedContents(VaultEntry entry) {
 		if (entry == null || entry.contents == null) {
@@ -351,7 +352,11 @@ public final class ProfileManager {
 			try {
 				cached = ItemCodecs.decodeStacks(entry.contents);
 			} catch (RuntimeException e) {
+				// Cached as empty, so it is logged once: the gallery asks for every visible tile
+				// on every frame, and the same data against the same registries fails the same way.
+				// A recapture (invalidateDecodeCache) or a rejoin (clearDecodeCache) tries again.
 				LOGGER.error("Could not decode the stored contents of vault {}", entry.id, e);
+				DECODE_CACHE.put(entry.id, List.of());
 				return List.of();
 			}
 

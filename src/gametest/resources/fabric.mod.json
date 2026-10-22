@@ -12,7 +12,8 @@
 		],
 		"fabric-client-gametest": [
 			"com.pvo.gametest.VaultOverviewClientGameTest",
-			"com.pvo.gametest.GalleryBenchmark"
+			"com.pvo.gametest.GalleryBenchmark",
+			"com.pvo.gametest.DecodeFailureClientGameTest"
 		]
 	},
 	"mixins": [
