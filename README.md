@@ -1,6 +1,6 @@
 # Private Vault Overview
 
-A client-side [Fabric](https://fabricmc.net/) mod for Minecraft 26.2 that remembers what is inside
+A client-side [Fabric](https://fabricmc.net/) mod for Minecraft 26.4.1 that remembers what is inside
 your vaults, so you can see all of them at once without opening each one.
 
 Servers that sell "private vaults" hand them out as commands — `/pv 1`, `/pv 2`, and so on — and the
@@ -338,7 +338,7 @@ profile written by an older build loads with no conversion step.
 gradlew build
 ```
 
-The mod jar is written to `build/libs/private-vault-overview-1.5.2.jar`. Java 25 is required.
+The mod jar is written to `build/libs/private-vault-overview-1.6.0.jar`. Java 25 is required.
 
 ## Testing
 
@@ -399,8 +399,8 @@ the published jar. Nothing about them ships.
 - **Deep containers are drawn truncated.** A tile's mini grid is six rows; anything taller is stored
   in full but only the first six rows are drawn, at every tile size.
 - **The hold-<kbd>Left Shift</kbd> count override is not covered by the automated test.** It reads
-  the key straight from GLFW, which the test harness's synthetic key events cannot reach, so that
-  one gesture is confirmed by hand rather than by the suite.
+  the key straight from the keyboard state (SDL, as of 26.4), which the test harness's synthetic
+  key events cannot reach, so that one gesture is confirmed by hand rather than by the suite.
 - **The glint that marks a search hit in a Tweakeroo preview is not rendered by anything the test
   runs.** The suite asserts the stack handed to the preview hook — the matching item marked, the one
   beside it not, both still in their own slots — which is this mod's entire half of it. What

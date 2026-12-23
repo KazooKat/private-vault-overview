@@ -162,7 +162,7 @@ public final class ContainerSearch {
 		// Every slot, empties included and in slot order -- which is what allItemsCopyStream is and
 		// nonEmptyItemCopyStream is not -- so the rebuilt component puts each item back where the
 		// player saw it rather than sliding them all to the front of the box.
-		List<ItemStack> slots = contents.allItemsCopyStream().toList();
+		List<ItemStack> slots = contents.itemCopies().toList();
 		List<ItemStack> marked = new ArrayList<>(slots.size());
 		boolean anyMatched = false;
 

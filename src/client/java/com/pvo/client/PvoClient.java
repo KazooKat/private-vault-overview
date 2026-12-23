@@ -15,7 +15,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 
 import net.minecraft.client.KeyMapping;
 
-import org.lwjgl.glfw.GLFW;
 
 public class PvoClient implements ClientModInitializer {
 	/** The one capture state machine; the glue in {@link CaptureGlue} drives it. */
@@ -35,8 +34,7 @@ public class PvoClient implements ClientModInitializer {
 
 		KEY_OPEN = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.private-vault-overview.open",
-				InputConstants.Type.KEYSYM,
-				GLFW.GLFW_KEY_GRAVE_ACCENT,
+				InputConstants.KEY_GRAVE,
 				category));
 
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> ProfileManager.onJoin());

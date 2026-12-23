@@ -102,8 +102,8 @@ public class PerformanceScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
-		super.extractRenderState(g, mouseX, mouseY, a);
+	public void extractRenderState(GuiGraphicsExtractor g) {
+		super.extractRenderState(g);
 
 		g.centeredText(font, getTitle(), width / 2, 14, COL_TITLE);
 		g.text(font, "Each one draws less, for more frames", left, captionY, COL_LABEL);

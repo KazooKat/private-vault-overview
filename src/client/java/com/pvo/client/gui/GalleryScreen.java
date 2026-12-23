@@ -26,7 +26,6 @@ import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 
 import org.joml.Matrix3x2fStack;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -738,7 +737,10 @@ public class GalleryScreen extends Screen {
 	// ---------------------------------------------------------------- rendering
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor g) {
+		int mouseX = g.mouseX();
+		int mouseY = g.mouseY();
+		float a = g.partialTicks();
 		VaultProfile profile = ProfileManager.current();
 		List<Integer> favorites = favoriteIds();
 		List<Integer> normals = normalIds();
@@ -770,7 +772,7 @@ public class GalleryScreen extends Screen {
 		// Keep every widget inside the bar. Widening the bar is the way to fit another one in.
 		g.fill(0, 0, width, TITLE_BAR_H, COL_TITLE_BAR);
 
-		super.extractRenderState(g, mouseX, mouseY, a);
+		super.extractRenderState(g);
 
 		// Dropped when the search box needed its room; see addSearchBox.
 		if (titleFits) {
@@ -947,16 +949,16 @@ public class GalleryScreen extends Screen {
 
 	/**
 	 * Is Left Shift down right now? Asked once per frame rather than once per cell: it is a native
-	 * GLFW poll, and a key cannot change state partway through drawing a frame anyway.
+	 * keyboard-state poll, and a key cannot change state partway through drawing a frame anyway.
 	 *
 	 * <p>Left Shift specifically, not {@link Screen#hasShiftDown()} -- the gallery is a
 	 * peek-while-held gesture aimed at the left hand, and leaving Right Shift free keeps it
 	 * available to anything bound to it.
 	 */
 	private boolean leftShiftDown() {
-		// isKeyDown takes the Window itself in 26.2, not the raw GLFW handle; internally it does
-		// glfwGetKey(window.handle(), key).
-		return InputConstants.isKeyDown(minecraft.getWindow(), GLFW.GLFW_KEY_LEFT_SHIFT);
+		// 26.4: input is SDL, not GLFW. isKeyDown takes an SDL scancode (the InputConstants.KEY_*
+		// family) and reads SDL_GetKeyboardState; there is no window argument any more.
+		return InputConstants.isKeyDown(InputConstants.KEY_LSHIFT);
 	}
 
 	/**
@@ -1535,7 +1537,7 @@ public class GalleryScreen extends Screen {
 		// A press in the bar reaches the base class, which is what focuses the search box -- and
 		// which is also why clicking into the box can never start a tile drag: pressedId is only
 		// ever set past this branch, so mouseDragged and mouseReleased fall straight through.
-		if (event.button() != 0 || my < TITLE_BAR_H) {
+		if (!event.isLeftMouse() || my < TITLE_BAR_H) {
 			return super.mouseClicked(event, doubleClick);
 		}
 
@@ -1625,7 +1627,7 @@ public class GalleryScreen extends Screen {
 	 */
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-		if (pressedId == NO_PRESS || event.button() != 0) {
+		if (pressedId == NO_PRESS || !event.isLeftMouse()) {
 			return super.mouseDragged(event, deltaX, deltaY);
 		}
 
@@ -1644,7 +1646,7 @@ public class GalleryScreen extends Screen {
 	 */
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
-		if (pressedId == NO_PRESS || event.button() != 0) {
+		if (pressedId == NO_PRESS || !event.isLeftMouse()) {
 			return super.mouseReleased(event);
 		}
 

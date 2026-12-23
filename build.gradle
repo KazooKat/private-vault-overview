@@ -44,7 +44,7 @@ tasks.named("check") {
 	dependsOn tasks.named("compileGametestJava")
 }
 
-// Loom 1.17.18 already puts sourceSets.client.output on the test compile and runtime
+// Loom (1.20.2 here) already puts sourceSets.client.output on the test compile and runtime
 // classpaths, but testImplementation extends only `implementation`. Without this, a
 // client-only dependency declared on clientImplementation would be invisible to tests
 // that import com.pvo.client.*.

@@ -190,8 +190,11 @@ public class IconPickerScreen extends Screen {
 	// ---------------------------------------------------------------- rendering
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
-		super.extractRenderState(g, mouseX, mouseY, a);
+	public void extractRenderState(GuiGraphicsExtractor g) {
+		int mouseX = g.mouseX();
+		int mouseY = g.mouseY();
+		float a = g.partialTicks();
+		super.extractRenderState(g);
 
 		clampScroll();
 
@@ -269,7 +272,7 @@ public class IconPickerScreen extends Screen {
 
 		int left = gridLeft();
 
-		if (event.button() != 0 || mx < left || mx >= left + GRID_W || my < gridTop() || my >= gridBottom()) {
+		if (!event.isLeftMouse() || mx < left || mx >= left + GRID_W || my < gridTop() || my >= gridBottom()) {
 			return super.mouseClicked(event, doubleClick);
 		}
 

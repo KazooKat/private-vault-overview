@@ -376,8 +376,11 @@ public class EditVaultScreen extends Screen {
 	// ---------------------------------------------------------------- rendering
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
-		super.extractRenderState(g, mouseX, mouseY, a);
+	public void extractRenderState(GuiGraphicsExtractor g) {
+		int mouseX = g.mouseX();
+		int mouseY = g.mouseY();
+		float a = g.partialTicks();
+		super.extractRenderState(g);
 
 		VaultEntry entry = entry();
 
@@ -447,7 +450,7 @@ public class EditVaultScreen extends Screen {
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
 		int swatch = colorBox == null ? -1 : swatchAt(event.x(), event.y());
 
-		if (event.button() == 0 && swatch >= 0) {
+		if (event.isLeftMouse() && swatch >= 0) {
 			// Through the box, not straight onto the entry: setValue runs the responder, so the
 			// entry, the field's text and the stored-colour preview all update by the same path a
 			// keystroke uses -- and reopening the editor shows the value that was picked.

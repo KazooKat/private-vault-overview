@@ -1,11 +1,11 @@
 package com.pvo.gametest;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -62,7 +62,7 @@ public class PvoTestCommands implements ModInitializer {
 			// so the test types the command a player would -- auto-add rebuilds the tile's command
 			// from the parsed number, and a base that only the test knows would prove less.
 			dispatcher.register(Commands.literal("pv")
-					.then(Commands.argument("number", IntegerArgumentType.integer(1))
+					.then(Commands.argument("number", IntegerArgument.integer(1))
 							.executes(context -> {
 								openTestContainer(context.getSource().getPlayerOrException());
 								return 1;

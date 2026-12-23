@@ -38,7 +38,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -276,7 +276,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		screenshot(context, "gallery-empty");
 
 		// Escape closes.
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		// And so does the key that opened it.
@@ -341,7 +341,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
 		screenshot(context, "capture-container");
 
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		int rows = context.computeOnClient(client -> ProfileManager.current().byId(1).rows);
@@ -399,7 +399,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		context.waitForScreen(InventoryScreen.class);
 		screenshot(context, "inventory-during-arm");
 
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		boolean secondStillUnseen = context.computeOnClient(client -> {
@@ -485,7 +485,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		// belongs to the tile that was just made.
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		int[] shape = context.computeOnClient(client -> {
@@ -574,7 +574,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		sendCommand(context, "pv 2");
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		String renamed = context.computeOnClient(client -> ProfileManager.current().byId(vault).displayName);
@@ -591,7 +591,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	 * Stack counts drawn in the cells, which the settings phase turned on.
 	 *
 	 * <p>Only the setting, not the hold-Left-Shift override beside it: that reads the key with
-	 * {@code InputConstants.isKeyDown}, a native GLFW poll of the real keyboard, and the gametest's
+	 * {@code InputConstants.isKeyDown}, a native SDL poll of the real keyboard, and the gametest's
 	 * synthetic key events never touch that state. It is unreachable from here, not untested by
 	 * choice.
 	 */
@@ -628,8 +628,8 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		// Name, command, color: two tabs from the name box, which holds initial focus. The typed
 		// colour below overwrites the preset, which is the field and the swatches being one
 		// mechanism -- and it keeps the orange tile the gallery screenshot expects.
-		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
-		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
+		context.getInput().pressKey(InputConstants.KEY_TAB);
+		context.getInput().pressKey(InputConstants.KEY_TAB);
 
 		int existing = context.computeOnClient(client ->
 				ColorParse.format(ProfileManager.current().byId(1).colorArgb).length());
@@ -675,7 +675,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 		// Escape belongs to the box first too: one press empties it and steps out of it, rather
 		// than closing the screen out from under a focused field.
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitTicks(2);
 		boolean cleared = context.computeOnClient(client -> {
 			Screen screen = client.gui.screen();
@@ -689,7 +689,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		context.getInput().typeChars("elytra");
 		context.waitTicks(2);
 		screenshot(context, "gallery-search-none");
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitTicks(2);
 
 		searchInsideAShulkerBox(context);
@@ -746,12 +746,12 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 				return false;
 			}
 
-			List<ItemStack> inside = peek.get(DataComponents.CONTAINER).allItemsCopyStream().toList();
+			List<ItemStack> inside = peek.get(DataComponents.CONTAINER).itemCopies().toList();
 
 			// Slot for slot against the box that went in -- allItemsCopyStream and not the non-empty
 			// one, or the indices below would count past the gaps: the gold ingot is marked, the
 			// redstone beside it is not, and both are still where the player put them.
-			return inside.size() == packed.get(DataComponents.CONTAINER).allItemsCopyStream().toList().size()
+			return inside.size() == packed.get(DataComponents.CONTAINER).itemCopies().toList().size()
 					&& inside.get(0).is(Items.GOLD_INGOT)
 					&& Boolean.TRUE.equals(inside.get(0).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE))
 					&& inside.get(5).is(Items.REDSTONE)
@@ -759,7 +759,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		});
 		assertTrue(marked, "the peek stack should carry a glint on the matching item and on nothing else");
 
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitTicks(2);
 	}
 
@@ -907,16 +907,16 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		assertOnScreen(context, pressX, pressY, "the tile pressed under the lock");
 
 		setCursor(context, pressX, pressY);
-		context.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 
 		boolean stillOpen = context.computeOnClient(client -> client.gui.screen() instanceof GalleryScreen);
 		assertTrue(!stillOpen, "under the lock a press should open the vault at once, not wait for the release");
 
-		context.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		List<Integer> after = normalIds(context);
@@ -984,7 +984,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		sendCommand(context, "ec");
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		int[] captured = context.computeOnClient(client -> {
@@ -1104,7 +1104,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		clickAt(context, clickX, clickY);
 		context.waitForScreen(AbstractContainerScreen.class);
 		context.waitTicks(CAPTURE_SETTLE_TICKS);
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 
 		// Back to the size the gallery ships with, so the rejoin phase photographs the default.
@@ -1241,7 +1241,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 				CommandMatcher.displayForm(ProfileManager.current().byId(entryId).command).length());
 
 		// Tab moves from the name box, which holds initial focus, to the command box beside it.
-		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
+		context.getInput().pressKey(InputConstants.KEY_TAB);
 		retypeField(context, existing, command);
 
 		String stored = context.computeOnClient(client -> ProfileManager.current().byId(entryId).command);
@@ -1284,7 +1284,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	}
 
 	private void closeGallery(ClientGameTestContext context) {
-		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 		context.waitFor(client -> client.gui.screen() == null);
 	}
 
@@ -1299,10 +1299,10 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	 * @param existingLength characters already in the field, which is seeded from the entry
 	 */
 	private void retypeField(ClientGameTestContext context, int existingLength, String text) {
-		context.getInput().pressKey(GLFW.GLFW_KEY_END);
+		context.getInput().pressKey(InputConstants.KEY_END);
 
 		for (int i = 0; i < existingLength; i++) {
-			context.getInput().pressKey(GLFW.GLFW_KEY_BACKSPACE);
+			context.getInput().pressKey(InputConstants.KEY_BACKSPACE);
 		}
 
 		context.getInput().typeChars(text);
@@ -1334,7 +1334,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	/**
 	 * Puts the cursor at a point in GUI space, without pressing anything.
 	 *
-	 * <p>The position is set in window pixels, which is what the mouse handler is fed by GLFW and
+	 * <p>The position is set in window pixels, which is what the mouse handler is fed by SDL and
 	 * what it scales back down itself -- so the GUI scale has to be undone here first.
 	 */
 	private void setCursor(ClientGameTestContext context, int guiX, int guiY) {
@@ -1351,7 +1351,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	/** Clicks at a point in GUI space: press and release with the cursor still. */
 	private void clickAt(ClientGameTestContext context, int guiX, int guiY) {
 		setCursor(context, guiX, guiY);
-		context.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 	}
 
@@ -1368,7 +1368,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 		int fromY = from.y() + from.h() / 2;
 
 		setCursor(context, fromX, fromY);
-		context.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 
 		// Stepped, not teleported. mouseDragged is raised from accumulated cursor movement, and the
@@ -1382,7 +1382,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 
 		screenshot(context, midFlight);
 
-		context.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 	}
 
@@ -1402,7 +1402,7 @@ public class VaultOverviewClientGameTest implements FabricClientGameTest {
 	 * steps and clamps to its content, which is exactly what the arithmetic here reproduces.
 	 */
 	private int scrollToShow(ClientGameTestContext context, int entryId) {
-		// GLFW's y offset is positive scrolling away from you: up here, down below.
+		// The wheel's y offset is positive scrolling away from you: up here, down below.
 		for (int i = 0; i < SCROLL_TO_END_NOTCHES; i++) {
 			context.getInput().scroll(0, 1);
 		}

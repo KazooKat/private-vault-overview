@@ -30,7 +30,7 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,7 +93,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 	/** The gallery itself, with its frame timed. Everything else about it is the shipped screen. */
 	private static final class TimedGallery extends GalleryScreen {
 		@Override
-		public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
+		public void extractRenderState(GuiGraphicsExtractor g) {
 			long t0 = System.nanoTime();
 
 			if (lastStart != 0) {
@@ -103,7 +103,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 			}
 
 			lastStart = t0;
-			super.extractRenderState(g, mouseX, mouseY, a);
+			super.extractRenderState(g);
 			SAMPLES.add(System.nanoTime() - t0);
 		}
 	}
@@ -316,7 +316,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 
 		context.getInput().setCursorPos(at[0], at[1]);
 		context.waitTicks(2);
-		context.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 
 		for (int step = 1; step <= 6; step++) {
@@ -325,7 +325,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 		}
 
 		measure(context, "drag");
-		context.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 	}
 
@@ -478,7 +478,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 		});
 		context.getInput().setCursorPos(at[0], at[1]);
 		context.waitTicks(2);
-		context.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 
 		for (int step = 1; step <= 6; step++) {
@@ -490,7 +490,7 @@ public class GalleryBenchmark implements FabricClientGameTest {
 		// Back where it was picked up, so the release drops it in its own slot.
 		context.getInput().setCursorPos(at[0], at[1]);
 		context.waitTicks(1);
-		context.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		context.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
 		context.waitTicks(2);
 		context.runOnClient(client -> ProfileManager.current().setCustomSort(false));
 		hoverFirstTile(context);
